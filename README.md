@@ -25,11 +25,16 @@ signature, notarization and stapling.
 | ⌘R / ⇧⌘R | Rotate right / left and **save the change to disk** |
 | ⌘Delete | Move the current file to the Mac Trash |
 | ⌘Z | Undo the latest move to Trash or saved rotation in this session |
-| Space or center button | Play, pause or replay the video; toggle slideshow for photos |
+| Space or Play button | Play, pause or replay the video; toggle slideshow for photos |
+| Click the video | Toggle playback |
 | F5 | Toggle slideshow |
 | ⌃⌘F | Full screen |
 | Escape | Stop slideshow and exit full screen |
 | ⌘, | Open viewing settings and default app options |
+
+Videos open paused. The timeline appears to the left of Previous, Play and
+Next, with volume and full screen on the right. Click the speaker to mute or
+unmute. The three navigation controls stay centered as you browse.
 
 Choose a scaling mode in **Photo Viewer → Settings**:
 
@@ -41,7 +46,9 @@ Choose a scaling mode in **Photo Viewer → Settings**:
 - **Fill Window** scales proportionally to the largest size that fits without cropping.
 
 Animated GIFs use native playback and scaling. Manual zoom works in every mode.
-Photos dissolve over 150 ms. Rapid browsing, Reduce Motion, and turning off
+Photos and videos dissolve over 150 ms. Leaving a video pauses it immediately.
+Its last frame stays visible until the next photo or video is ready.
+Rapid browsing, Reduce Motion, and turning off
 crossfades skip the animation. If you press Trash, Rotate or Undo during a
 dissolve, the first press finishes revealing the selected file. Press again
 to apply the command.
@@ -72,5 +79,6 @@ Run `~/.blood/bin/blood check`, `~/.blood/bin/blood lint`, and
 The tests exercise AppKit keyboard dispatch, file ordering and filtering,
 orientation composition, replacement and stale-write rejection.
 
-With FFmpeg installed, `make sample` creates an eight-second moving H.264
-test pattern at `build/samples/3.mp4` for checking playback and replay.
+With FFmpeg installed, `make sample` creates a twelve-second H.264 pan across
+the landscape artwork with ambient noise at `build/samples/3.mp4` for checking
+playback, seeking, volume, and replay.

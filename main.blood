@@ -1,5 +1,53 @@
 namespace viewer
 
+priv extern service ApplicationRuntime {
+    @c_symbol("pv_send_event") fn event_ptr() -> std.ffi.CFn<u64>
+    fn forward(receiver: ZoomSuper, selector: u64, event: u64) = "objc_msgSendSuper"
+}
+
+priv fn viewer_app() -> u64 needs { Native, ApplicationRuntime } {
+    let cls = Native.subclass(Native.cls(c"NSApplication"), c"PVApplication", 0)
+    assert Native.method(cls, Native.sel(c"sendEvent:"), ApplicationRuntime.event_ptr().raw(), c"v@:@")
+    Native.register(cls)
+    get(cls, c"sharedApplication")
+}
+
+// Route plain Space before AppKit offers it to menus, focused buttons or AVKit.
+// Keep the normal responder chain for dialogs, text fields and modified keys.
+priv fn playback_key(event: u64) -> bool needs { Native } {
+    if get(event, c"type") != 10 || get(event, c"keyCode") != 49 { return false }
+    if get(event, c"modifierFlags") & 0x9e0000 != 0 { return false }
+    let win = ref_for("win")
+    if win == 0 || get(app(), c"modalWindow") != 0 { return false }
+    route_space(event, win)
+}
+
+priv fn route_space(event: u64, win: u64) -> bool needs { Native } {
+    let recipient = get(event, c"window")
+    if recipient == 0 { recipient = get(app(), c"keyWindow") }
+    if recipient != win { return false }
+    if send(get(win, c"firstResponder"), c"isKindOfClass:", Native.cls(c"NSTextView")) != 0 { return false }
+    let control = if is_movie(text_of(ref_for("path"))) { ref_for("videoButton") } else { ref_for("slideButton") }
+    if control == 0 { return false }
+    if get(event, c"isARepeat") == 0 { set(ref_for("target"), c"viewerAction:", control) }
+    true
+}
+
+@c_fn("pv_send_event")
+pub fn viewer_event(receiver: u64, selector: u64, event: u64) needs { Native, ApplicationRuntime } {
+    if playback_key(event) { return }
+    ApplicationRuntime.forward(ZoomSuper { receiver, superclass: Native.cls(c"NSApplication") }, selector, event)
+}
+
+priv fn dock_icon(application: u64) needs { Native } {
+    let bundle = get(Native.cls(c"NSBundle"), c"mainBundle")
+    let file = Native.two(bundle, Native.sel(c"pathForResource:ofType:"), ns("Viewer"), ns("icns"))
+    if file == 0 { return }
+    let icon = send(get(Native.cls(c"NSImage"), c"alloc"), c"initWithContentsOfFile:", file)
+    if get(icon, c"isValid") != 0 { set(application, c"setApplicationIconImage:", icon) }
+    let _ = get(icon, c"release")
+}
+
 priv fn controller() -> u64 needs { Native } {
     let cls = Native.subclass(Native.cls(c"NSObject"), c"PVController", 0)
     assert Native.method(cls, Native.sel(c"viewerAction:"), Native.action_ptr().raw(), c"v@:@")
@@ -42,10 +90,11 @@ priv fn canvas(content: u64, target: u64) needs { Native, ZoomRuntime } {
 }
 
 pub fn main() {
-    provide { Native, DelegateRuntime, ZoomRuntime, std.sys.Host } {
+    provide { Native, DelegateRuntime, ZoomRuntime, ApplicationRuntime, std.sys.Host } {
         let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
-        let application = app()
+        let application = viewer_app()
         let _ = send(application, c"setActivationPolicy:", 0)
+        dock_icon(application)
         let win = Native.window(get(Native.cls(c"NSWindow"), c"alloc"), Native.sel(c"initWithContentRect:styleMask:backing:defer:"), Rect { x: 0.0, y: 0.0, w: 960.0, h: 660.0 }, 15, 2, 0)
         let _ = send(win, c"setTitle:", ns("Photo Viewer"))
         Native.set_size(win, Native.sel(c"setContentMinSize:"), Size { w: 408.0, h: 300.0 })

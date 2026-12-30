@@ -10,6 +10,8 @@ priv struct VideoTime {
 
 pub extern service Video {
     fn rate(o: u64, s: u64) -> f32 = "objc_msgSend"
+    fn volume(o: u64, s: u64, value: f32) = "objc_msgSend"
+    fn observe(o: u64, s: u64, target: u64, action: u64, name: u64, object: u64) = "objc_msgSend"
     fn time(o: u64, s: u64) -> VideoTime = "objc_msgSend"
     fn seek(o: u64, s: u64, move time: VideoTime, move before: VideoTime, move after: VideoTime) = "objc_msgSend"
     fn add_tick(cls: u64, s: u64, imp: (u64, u64, u64) -> (), types: std.ffi.CStr) -> bool = "class_addMethod"
@@ -17,23 +19,108 @@ pub extern service Video {
 
 pub fn video_view(x: f64, y: f64, w: f64, h: f64) -> u64 needs { Native } {
     let view = make_view(c"AVPlayerView", Rect { x, y, w, h })
-    // AVPlayerViewControlsStyleInline includes the timeline, time and volume.
-    set(view, c"setControlsStyle:", 1)
+    set(view, c"setWantsLayer:", 1)
+    set(view, c"setControlsStyle:", 0)
     view
 }
 
-priv fn rewind_video(player: u64) needs { Native, Video } {
-    let zero = VideoTime { value: 0, timescale: 1, flags: 1, epoch: 0 }
-    Video.seek(player, Native.sel(c"seekToTime:toleranceBefore:toleranceAfter:"), zero, zero, zero)
+// Keep at most two player views. Only the selected player has a timeline
+// timer; a departing player holds its paused frame until the dissolve ends.
+priv fn cancel_video() needs { Native } {
+    let _ = get(ref_for("readyTimer"), c"invalidate")
+    put("readyTimer", 0)
+    put("playWhenReady", 0)
+    let view = ref_for("video")
+    set(ref_for("videoSurface"), c"setHidden:", 1)
+    if view != 0 && view == ref_for("visibleVideo") {
+        freeze_video(view)
+    } else if view != 0 {
+        set(view, c"setHidden:", 1)
+        video_close(view)
+    }
+    put("video", 0)
 }
 
-priv fn at_video_end(player: u64) -> bool needs { Native, Video } {
+priv fn prepare_video(path: u64) needs { Native, Video } {
+    let content = get(ref_for("win"), c"contentView")
+    let old = ref_for("visibleVideo")
+    let slot = if old != 0 && old == ref_for("playerA") { "playerB" } else { "playerA" }
+    let view = ref_for(slot)
+    if view == 0 {
+        let r = Native.bounds(content, Native.sel(c"bounds"))
+        view = video_view(0.0, 54.0, r.w, r.h - 54.0)
+        put(slot, view)
+        set(view, c"setAutoresizingMask:", 18)
+        set(content, c"addSubview:", view)
+        if ref_for("transport") == 0 {
+            setup_transport(content, ref_for("target"))
+        }
+    }
+    put("video", view)
+    let surface = ref_for("videoSurface")
+    if surface == 0 {
+        surface = setup_surface(content, view)
+        put("videoSurface", surface)
+        set(surface, c"setHidden:", 1)
+    }
+    let below = if old != 0 { old } else { ref_for("scroll") }
+    let _ = Native.three(content, Native.sel(c"addSubview:positioned:relativeTo:"), view, 1, below)
+    let _ = Native.three(content, Native.sel(c"addSubview:positioned:relativeTo:"), surface, 1, view)
+    Native.real(view, Native.sel(c"setAlphaValue:"), 0.0)
+    set(view, c"setHidden:", 0)
+    video_open(view, text_of(path))
+    // Poll only while loading. AVPlayerItem readiness precedes display readiness.
+    put("readyTimer", Native.timer(Native.cls(c"NSTimer"), Native.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), 0.016, ref_for("target"), Native.sel(c"viewerAction:"), 0, 1))
+}
+
+priv fn check_video() needs { Native, Video } {
+    let view = ref_for("video")
+    let player = get(view, c"player")
     let item = get(player, c"currentItem")
-    if item == 0 { return false }
-    let end = Video.time(item, Native.sel(c"duration"))
-    let now = Video.time(player, Native.sel(c"currentTime"))
-    end.timescale > 0 && now.timescale > 0 && end.value > 0 &&
-        now.value.to_f64() / now.timescale.to_f64() >= end.value.to_f64() / end.timescale.to_f64()
+    let ready = get(item, c"status") == 1 && get(view, c"isReadyForDisplay") != 0
+    if !ready && item != 0 && get(item, c"status") != 2 &&
+        Native.now() - Native.number(ref_for("lastSelection"), Native.sel(c"doubleValue")) < 10.0 { return }
+    let _ = get(ref_for("readyTimer"), c"invalidate")
+    put("readyTimer", 0)
+    if !ready {
+        cancel_video()
+        display(0)
+        set(ref_for("win"), c"setSubtitle:", ns("Cannot display video"))
+        return
+    }
+    let txn = Native.cls(c"CATransaction")
+    let _ = get(txn, c"begin")
+    defer { let _ = get(txn, c"commit") }
+    set(txn, c"setDisableActions:", 1)
+    Native.real(view, Native.sel(c"setAlphaValue:"), 1.0)
+    set(ref_for("videoSurface"), c"setHidden:", 0)
+    reveal(view, true, ref_for("visibleVideo") != 0 || get(ref_for("image"), c"image") != 0)
+    if ref_for("playWhenReady") != 0 {
+        put("playWhenReady", 0)
+        video_toggle(view)
+    }
+}
+
+priv fn seek_video(player: u64, seconds: f64) needs { Native, Video } {
+    let zero = VideoTime { value: 0, timescale: 1, flags: 1, epoch: 0 }
+    let time = VideoTime { value: (seconds * 60000.0).to_i64(), timescale: 60000, flags: 1, epoch: 0 }
+    Video.seek(player, Native.sel(c"seekToTime:toleranceBefore:toleranceAfter:"), time, zero, zero)
+}
+
+priv fn video_seconds(time: VideoTime) -> f64 {
+    // CMTime must be valid and numeric (no infinity or indefinite flags).
+    if time.flags & 29 != 1 || time.timescale <= 0 || time.value <= 0 { return 0.0 }
+    time.value.to_f64() / time.timescale.to_f64()
+}
+
+priv fn video_duration(player: u64) -> f64 needs { Native, Video } {
+    let item = get(player, c"currentItem")
+    if item == 0 { return 0.0 }
+    video_seconds(Video.time(item, Native.sel(c"duration")))
+}
+
+priv fn video_position(player: u64) -> f64 needs { Native, Video } {
+    video_seconds(Video.time(player, Native.sel(c"currentTime")))
 }
 
 priv fn sync_video_button(player: u64) needs { Native, Video } {
@@ -42,7 +129,7 @@ priv fn sync_video_button(player: u64) needs { Native, Video } {
     let previous = Native.associated(player, key)
     if previous != 0 && (get(previous, c"boolValue") != 0) == playing { return }
     Native.associate(player, key, send(Native.cls(c"NSNumber"), c"numberWithBool:", if playing { 1 } else { 0 }), 1)
-    let button = ref_for("slideButton")
+    let button = ref_for("videoButton")
     let icon = if playing { "pause.fill" } else { "play.fill" }
     let tip = ns(if playing { "Pause video (Space)" } else { "Play video (Space)" })
     set(button, c"setImage:", Native.two(Native.cls(c"NSImage"), Native.sel(c"imageWithSystemSymbolName:accessibilityDescription:"), ns(icon), tip))
@@ -52,7 +139,10 @@ priv fn sync_video_button(player: u64) needs { Native, Video } {
 @c_fn("pv_video_tick")
 pub fn video_tick(_target: u64, _cmd: u64, timer: u64) needs { Native, Video } {
     let player = get(timer, c"userInfo")
-    if player != 0 { sync_video_button(player) }
+    if player != 0 {
+        sync_video_button(player)
+        sync_timeline(player)
+    }
 }
 
 pub fn video_open(view: u64, path: str) needs { Native, Video } {
@@ -61,10 +151,12 @@ pub fn video_open(view: u64, path: str) needs { Native, Video } {
     let player = send(Native.cls(c"AVPlayer"), c"playerWithURL:", url)
     set(view, c"setPlayer:", player)
     let _ = get(player, c"pause")
-    rewind_video(player)
+    seek_video(player, 0.0)
+    apply_volume(player)
     sync_video_button(player)
+    sync_timeline(player)
 
-    // Observe native controls and natural completion on the main run loop.
+    // Track duration loading, playback and natural completion on the main run loop.
     let cls = Native.cls(c"PVPlaybackMonitor")
     let tick = Native.sel(c"videoTick:")
     if cls == 0 {
@@ -77,12 +169,16 @@ pub fn video_open(view: u64, path: str) needs { Native, Video } {
     Native.associate(view, Native.sel(c"pvVideoTimer"), timer, 1)
 }
 
-pub fn video_close(view: u64) needs { Native } {
+priv fn freeze_video(view: u64) needs { Native } {
     if view == 0 { return }
     let key = Native.sel(c"pvVideoTimer")
     let _ = get(Native.associated(view, key), c"invalidate")
     Native.associate(view, key, 0, 1)
     let _ = get(get(view, c"player"), c"pause")
+}
+
+pub fn video_close(view: u64) needs { Native } {
+    freeze_video(view)
     set(view, c"setPlayer:", 0)
 }
 
@@ -100,7 +196,8 @@ pub fn video_toggle(view: u64) needs { Native, Video } {
         video_stop(view)
         return
     }
-    if at_video_end(player) { rewind_video(player) }
+    let duration = video_duration(player)
+    if duration > 0.0 && video_position(player) >= duration { seek_video(player, 0.0) }
     let _ = get(player, c"play")
     sync_video_button(player)
 }

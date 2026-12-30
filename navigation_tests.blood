@@ -56,6 +56,15 @@ test "AppKit right arrow reaches the viewer and updates selection" {
         assert ref_for("timer") != 0
         set(ref_for("slideButton"), c"performClick:", 0)
         assert ref_for("timer") == 0
+        let repeated = Events.key(Native.cls(c"NSEvent"), Native.sel(c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"), 10, Size { w: 0.0, h: 0.0 }, 0, 0.0, 0, 0, space, space, true, 49)
+        assert route_space(play, 0)
+        let timer = ref_for("timer")
+        assert timer != 0
+        assert route_space(repeated, 0)
+        assert ref_for("timer") == timer
+        assert route_space(play, 0)
+        assert ref_for("timer") == 0
+        assert !playback_key(deletion)
         let right = ns("\u{f703}")
         let event = Events.key(Native.cls(c"NSEvent"), Native.sel(c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"), 10, Size { w: 0.0, h: 0.0 }, 10485760, 0.0, 0, 0, right, right, false, 124)
         assert send(get(app(), c"mainMenu"), c"performKeyEquivalent:", event) != 0
@@ -115,6 +124,35 @@ test "AppKit right arrow reaches the viewer and updates selection" {
         assert ref_for("fadeTimer") == 0
         assert get(ref_for("spare"), c"isHidden") != 0
         assert get(ref_for("image"), c"image") == portrait
+        // A waiting player must never receive a destructive command. Once
+        // revealed, the old player survives until the next dissolve finishes.
+        put("readyTimer", boxed(1))
+        assert interrupt_edit(22)
+        assert !interrupt_edit(2)
+        put("readyTimer", 0)
+        let movie = video_view(0.0, 54.0, 960.0, 606.0)
+        set(content, c"addSubview:", movie)
+        put("lastFrame", 0)
+        put("rapid", 0)
+        reveal(movie, true, true)
+        assert ref_for("visibleVideo") == movie
+        put("pending", wide)
+        set(target, c"viewerAction:", ref_for("slideButton"))
+        assert ref_for("timer") == 0
+        put("pending", 0)
+        stop_fade()
+        assert get(ref_for("scroll"), c"isHidden") != 0
+        assert get(ref_for("image"), c"image") == 0
+        put("lastFrame", 0)
+        display(wide)
+        if ref_for("fadeTimer") != 0 {
+            assert ref_for("retiringVideo") == movie
+            assert get(movie, c"isHidden") == 0
+        }
+        stop_fade()
+        assert get(movie, c"isHidden") != 0
+        assert ref_for("retiringVideo") == 0
+        assert get(ref_for("image"), c"image") == landscape
         empty_view()
     }
 }

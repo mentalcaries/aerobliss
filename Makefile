@@ -18,7 +18,14 @@ app:
 # Optional local playback fixture. FFmpeg is not needed by the app.
 sample:
 	mkdir -p build/samples
-	ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc2=size=960x540:rate=30:duration=8" -c:v libx264 -pix_fmt yuv420p -movflags +faststart build/samples/3.mp4
+	# Crop inside the icon frame and oversample for smooth subpixel motion.
+	ffmpeg -hide_banner -loglevel error -y -i art/Viewer.png \
+		-f lavfi -i "anoisesrc=color=pink:amplitude=0.28:seed=73:duration=12" \
+		-vf "crop=684:608:170:192,format=yuv444p,scale=5760:-1:flags=bicubic, \
+			zoompan=z='1+0.15*(1-cos(PI*on/359))':x='iw-iw/zoom':y='ih-ih/zoom':d=360:s=1280x1138:fps=30, \
+			crop=1280:720:0:'150*(1-cos(PI*n/359))',setsar=1" \
+		-af "highpass=f=85,lowpass=f=1800,tremolo=f=0.22:d=0.55,afade=t=in:d=1,afade=t=out:st=10.5:d=1.5" \
+		-c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart build/samples/3.mp4
 
 # Optional distribution signing: make sign-developer-id IDENTITY="Developer ID Application: ..."
 sign-developer-id: app

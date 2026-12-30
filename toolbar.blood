@@ -44,8 +44,10 @@ priv fn button(parent: u64, symbol: str, tip: str, center: f64, tag: u64, target
     b
 }
 
-pub fn setup_controls(win: u64, content: u64, target: u64) needs { Native } {
-    let strip = make_view(c"NSVisualEffectView", Rect { x: 294.0, y: 7.0, w: 372.0, h: 40.0 })
+priv fn toolbar_strip(content: u64, hidden: bool) -> u64 needs { Native } {
+    let center = Native.bounds(content, Native.sel(c"bounds")).w / 2.0
+    let strip = make_view(c"NSVisualEffectView", Rect { x: center - 186.0, y: 7.0, w: 372.0, h: 40.0 })
+    set(strip, c"setHidden:", flag(hidden))
     set(strip, c"setMaterial:", 6)
     set(strip, c"setBlendingMode:", 1)
     set(strip, c"setWantsLayer:", 1)
@@ -54,6 +56,19 @@ pub fn setup_controls(win: u64, content: u64, target: u64) needs { Native } {
     set(get(strip, c"layer"), c"setMasksToBounds:", 1)
     set(strip, c"setAutoresizingMask:", 5)
     let _ = send(content, c"addSubview:", strip)
+    strip
+}
+
+priv fn playback_buttons(strip: u64, target: u64, tip: str) -> u64 needs { Native } {
+    let _ = button(strip, "backward.end.fill", "Previous", 143.0, 1, target)
+    let play = button(strip, "play.fill", tip, 186.0, 13, target)
+    let _ = button(strip, "forward.end.fill", "Next", 229.0, 2, target)
+    play
+}
+
+pub fn setup_controls(win: u64, content: u64, target: u64) needs { Native } {
+    let strip = toolbar_strip(content, false)
+    put("photoStrip", strip)
 
     set(win, c"setSubtitle:", ns(""))
     for x in [102.0f64, 321.0] {
@@ -63,9 +78,7 @@ pub fn setup_controls(win: u64, content: u64, target: u64) needs { Native } {
     }
     let _ = button(strip, "magnifyingglass", "Zoom", 31.0, 20, target)
     let _ = button(strip, "arrow.up.left.and.arrow.down.right", "Fit / Actual Size", 75.0, 21, target)
-    let _ = button(strip, "backward.end.fill", "Previous", 143.0, 1, target)
-    put("slideButton", button(strip, "play.fill", "Play or pause slideshow", 186.0, 13, target))
-    let _ = button(strip, "forward.end.fill", "Next", 229.0, 2, target)
+    put("slideButton", playback_buttons(strip, target, "Play or pause slideshow"))
     let _ = button(strip, "rotate.left", "Rotate left and save", 265.0, 8, target)
     let _ = button(strip, "rotate.right", "Rotate right and save", 301.0, 9, target)
     let _ = button(strip, "trash", "Move to Trash (⌘ Delete)", 343.0, 22, target)

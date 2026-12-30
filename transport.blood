@@ -1,0 +1,307 @@
+namespace viewer
+
+priv fn two_digits(value: u64) -> str {
+    if value < 10 { "0$value" } else { "$value" }
+}
+
+priv fn video_clock(seconds: u64) -> str {
+    let minutes = seconds / 60
+    let tail = two_digits(seconds % 60)
+    if minutes < 60 { "$minutes:$tail" }
+    else { "${minutes / 60}:${two_digits(minutes % 60)}:$tail" }
+}
+
+priv fn show_time(key: str, seconds: f64) needs { Native } {
+    let label = ref_for(key)
+    let value = ns(video_clock(seconds.to_u64()))
+    if send(get(label, c"stringValue"), c"isEqual:", value) == 0 {
+        set(label, c"setStringValue:", value)
+    }
+}
+
+priv fn sync_timeline(player: u64) needs { Native, Video } {
+    let duration = video_duration(player)
+    let position = video_position(player)
+    let slider = ref_for("scrubber")
+    set(slider, c"setEnabled:", flag(duration > 0.0))
+    Native.real(slider, Native.sel(c"setDoubleValue:"), if duration > 0.0 { position / duration } else { 0.0 })
+    show_time("elapsed", position)
+    show_time("duration", duration)
+}
+
+priv fn apply_volume(player: u64) needs { Native, Video } {
+    let slider = ref_for("videoVolume")
+    if slider != 0 {
+        Video.volume(player, Native.sel(c"setVolume:"), Video.rate(slider, Native.sel(c"floatValue")))
+    }
+}
+
+@c_fn("pv_transport_change")
+pub fn transport_change(_target: u64, _cmd: u64, sender: u64) needs { Native, Video } {
+    let player = get(ref_for("video"), c"player")
+    if player == 0 { return }
+    let slider = ref_for("videoVolume")
+    let speaker = ref_for("speaker")
+    if sender == slider || sender == speaker {
+        let level = Native.number(slider, Native.sel(c"doubleValue"))
+        if sender == speaker {
+            if level > 0.0 {
+                put("restoreVolume", get(slider, c"objectValue"))
+                level = 0.0
+            } else {
+                level = Native.number(ref_for("restoreVolume"), Native.sel(c"doubleValue"))
+                if level <= 0.0 { level = 1.0 }
+            }
+            Native.real(slider, Native.sel(c"setDoubleValue:"), level)
+        }
+        let icon = if level > 0.0 { "speaker.wave.2.fill" } else { "speaker.slash.fill" }
+        let tip = ns(if level > 0.0 { "Mute" } else { "Unmute" })
+        set(speaker, c"setImage:", Native.two(Native.cls(c"NSImage"), Native.sel(c"imageWithSystemSymbolName:accessibilityDescription:"), ns(icon), tip))
+        set(speaker, c"setToolTip:", tip)
+        apply_volume(player)
+    } else {
+        let seconds = Native.number(sender, Native.sel(c"doubleValue")) * video_duration(player)
+        seek_video(player, seconds)
+        // NSTimer pauses during slider tracking.
+        show_time("elapsed", seconds)
+    }
+}
+
+priv fn place_control(key: str, x: f64, w: f64, h: f64) needs { Native } {
+    let _ = Native.frame(ref_for(key), Native.sel(c"setFrame:"), Rect { x, y: (40.0 - h) / 2.0, w, h })
+}
+
+priv fn movie_controls(w: f64) needs { Native } {
+    // The narrowest strip is 382 pt halfway through the expansion.
+    // Interpolate to the Balanced layout without moving the center controls.
+    let t = (w - 382.0) / 278.0
+    let center = w / 2.0
+    let size = 26.0 + 8.0 * t
+    let seek = 32.0 + 133.0 * t
+    let volume = 40.0 + 80.0 * t
+    let x = center + 94.0 + 16.0 * t
+    place_control("seekDivider", center - 67.0, 1.0, 18.0)
+    place_control("volumeDivider", center + 67.0, 1.0, 18.0)
+    place_control("elapsed", 3.0 + 2.0 * t, 44.0, 16.0)
+    place_control("scrubber", 47.0 + 2.0 * t, seek, 22.0)
+    place_control("duration", center - 112.0, 44.0, 16.0)
+    place_control("speaker", x - size, size, 34.0)
+    place_control("videoVolume", x, volume, 22.0)
+    place_control("videoFullScreen", x + volume + 15.0 * t, size, 34.0)
+    place_control("videoTrash", x + volume + 15.0 * t + size, size, 34.0)
+}
+
+priv fn toolbar_value(value: f64) -> u64 needs { Native } {
+    Native.double_box(Native.cls(c"NSNumber"), Native.sel(c"numberWithDouble:"), value)
+}
+
+priv fn draw_toolbar(progress: f64) needs { Native } {
+    put("toolbarProgress", toolbar_value(progress))
+    let photo = ref_for("photoStrip")
+    let video = ref_for("transport")
+    let movie = progress >= 0.5
+    let strip = if movie { video } else { photo }
+    let available = Native.bounds(get(strip, c"superview"), Native.sel(c"bounds")).w
+    let w = 372.0 + progress * (std.num.clamp(available - 16.0, 392.0, 660.0) - 372.0)
+    let shift = (w - Native.bounds(strip, Native.sel(c"bounds")).w) / 2.0
+    let _ = Native.frame(strip, Native.sel(c"setFrame:"), Rect { x: (available - w) / 2.0, y: 7.0, w, h: 40.0 })
+    // Swap strips when both sets of side controls are transparent. Translate
+    // the center group by the exact inverse of the strip's origin change.
+    let alpha = if movie { progress * 2.0 - 1.0 } else { 1.0 - progress * 2.0 }
+    let controls = get(strip, c"subviews")
+    for i in 0..get(controls, c"count") {
+        let control = send(controls, c"objectAtIndex:", i)
+        let tag = get(control, c"tag")
+        let middle = tag == 1 || tag == 13 || tag == 2
+        if !middle { Native.real(control, Native.sel(c"setAlphaValue:"), alpha) }
+        if !movie || middle {
+            let frame = Native.bounds(control, Native.sel(c"frame"))
+            let _ = Native.frame(control, Native.sel(c"setFrame:"), Rect { x: frame.x + shift, y: frame.y, w: frame.w, h: frame.h })
+        }
+    }
+    if movie { movie_controls(w) }
+    set(photo, c"setHidden:", flag(movie))
+    set(video, c"setHidden:", flag(!movie))
+}
+
+@c_fn("pv_transport_resize")
+pub fn transport_resize(_target: u64, _cmd: u64, _note: u64) needs { Native } {
+    draw_toolbar(Native.number(ref_for("toolbarProgress"), Native.sel(c"doubleValue")))
+}
+
+priv fn stop_toolbar() needs { Native } {
+    let _ = get(ref_for("toolbarTimer"), c"invalidate")
+    put("toolbarTimer", 0)
+}
+
+@c_fn("pv_toolbar_tick")
+pub fn toolbar_tick(_target: u64, _cmd: u64, timer: u64) needs { Native } {
+    if timer != ref_for("toolbarTimer") { return }
+    let elapsed = Native.now() - Native.number(get(timer, c"userInfo"), Native.sel(c"doubleValue"))
+    let t = std.num.clamp(elapsed / 0.15, 0.0, 1.0)
+    let start = Native.number(ref_for("toolbarStart"), Native.sel(c"doubleValue"))
+    let end = Native.number(ref_for("toolbarEnd"), Native.sel(c"doubleValue"))
+    if t >= 1.0 {
+        stop_toolbar()
+        draw_toolbar(end)
+    } else {
+        draw_toolbar(start + (end - start) * t * t * (3.0 - 2.0 * t))
+    }
+}
+
+priv fn toolbar_mode(movie: bool, animate: bool) needs { Native } {
+    let strip = ref_for("transport")
+    if strip == 0 { return }
+    let end = if movie { 1.0f64 } else { 0.0 }
+    let start = Native.number(ref_for("toolbarProgress"), Native.sel(c"doubleValue"))
+    stop_toolbar()
+    if !animate || start == end || get(get(strip, c"superview"), c"isHiddenOrHasHiddenAncestor") != 0 {
+        draw_toolbar(end)
+        return
+    }
+    put("toolbarStart", toolbar_value(start))
+    put("toolbarEnd", toolbar_value(end))
+    put("toolbarTimer", Native.timer(Native.cls(c"NSTimer"), Native.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), 1.0 / 120.0, ref_for("target"), Native.sel(c"pvToolbarTick:"), toolbar_value(Native.now()), 1))
+}
+
+priv fn transport_slider(strip: u64, target: u64, tip: str) -> u64 needs { Native } {
+    let slider = make_view(c"NSSlider", Rect { x: 0.0, y: 9.0, w: 80.0, h: 22.0 })
+    set(slider, c"setControlSize:", 1)
+    Native.real(slider, Native.sel(c"setMaxValue:"), 1.0)
+    set(slider, c"setContinuous:", 1)
+    set(slider, c"setToolTip:", ns(tip))
+    set(slider, c"setAccessibilityLabel:", ns(tip))
+    set(slider, c"setTarget:", target)
+    set(slider, c"setAction:", Native.sel(c"pvTransportChange:"))
+    set(strip, c"addSubview:", slider)
+    slider
+}
+
+@c_fn("pv_video_click")
+pub fn video_click(_view: u64, _cmd: u64, event: u64) needs { Native } {
+    if get(event, c"clickCount") == 1 {
+        set(ref_for("target"), c"viewerAction:", ref_for("videoButton"))
+    }
+}
+
+pub fn setup_surface(content: u64, video: u64) -> u64 needs { Native, Video } {
+    // Keep AVKit's internal gesture recognizers out of the playback path.
+    if Native.cls(c"PVVideoSurface") == 0 {
+        let surface = Native.subclass(Native.cls(c"NSView"), c"PVVideoSurface", 0)
+        assert Video.add_tick(surface, Native.sel(c"mouseDown:"), video_click, c"v@:@")
+        Native.register(surface)
+    }
+    let click = make_view(c"PVVideoSurface", Native.bounds(video, Native.sel(c"frame")))
+    set(click, c"setAutoresizingMask:", 18)
+    set(click, c"setHidden:", 1)
+    set(content, c"addSubview:", click)
+    click
+}
+
+pub fn setup_transport(content: u64, target: u64) needs { Native, Video } {
+    let cls = get(target, c"class")
+    assert Video.add_tick(cls, Native.sel(c"pvTransportChange:"), transport_change, c"v@:@")
+    assert Video.add_tick(cls, Native.sel(c"pvTransportResize:"), transport_resize, c"v@:@")
+    assert Video.add_tick(cls, Native.sel(c"pvToolbarTick:"), toolbar_tick, c"v@:@")
+    let strip = toolbar_strip(content, true)
+    put("transport", strip)
+    put("videoButton", playback_buttons(strip, target, "Play video (Space)"))
+    for key in ["seekDivider", "volumeDivider"] {
+        let line = make_view(c"NSBox", Rect { x: 0.0, y: 11.0, w: 1.0, h: 18.0 })
+        set(line, c"setBoxType:", 2)
+        set(strip, c"addSubview:", line)
+        put(key, line)
+    }
+    put("videoFullScreen", button(strip, "arrow.up.left.and.arrow.down.right", "Full Screen", 0.0, 7, target))
+    put("videoTrash", button(strip, "trash", "Move to Trash (⌘ Delete)", 0.0, 22, target))
+
+    for key in ["elapsed", "duration"] {
+        let label = send(Native.cls(c"NSTextField"), c"labelWithString:", ns("0:00"))
+        set(label, c"setFont:", Native.symbol_config(Native.cls(c"NSFont"), Native.sel(c"monospacedDigitSystemFontOfSize:weight:"), 11.0, 0.0))
+        set(label, c"setAlignment:", 2)
+        set(strip, c"addSubview:", label)
+        put(key, label)
+    }
+    put("scrubber", transport_slider(strip, target, "Playback position"))
+    let speaker = button(strip, "speaker.wave.2.fill", "Mute", 0.0, 0, target)
+    set(speaker, c"setAction:", Native.sel(c"pvTransportChange:"))
+    put("speaker", speaker)
+    let volume = transport_slider(strip, target, "Volume")
+    Native.real(volume, Native.sel(c"setDoubleValue:"), 1.0)
+    put("videoVolume", volume)
+
+    set(content, c"setPostsFrameChangedNotifications:", 1)
+    Video.observe(get(Native.cls(c"NSNotificationCenter"), c"defaultCenter"), Native.sel(c"addObserver:selector:name:object:"), target, Native.sel(c"pvTransportResize:"), ns("NSViewFrameDidChangeNotification"), content)
+    toolbar_mode(false, false)
+}
+
+test "video clock and pending duration" {
+    assert video_clock(0) == "0:00"
+    assert video_clock(3599) == "59:59"
+    assert video_clock(3601) == "1:00:01"
+    assert video_seconds(VideoTime { value: 30, timescale: 20, flags: 1, epoch: 0 }) == 1.5
+    assert video_seconds(VideoTime { value: 30, timescale: 20, flags: 17, epoch: 0 }) == 0.0
+}
+
+test "toolbar keeps playback centered through resize and interrupted fades" {
+    provide { Native, Video } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let _ = app()
+        let target = controller()
+        put("target", target)
+        let content = make_view(c"NSView", Rect { x: 0.0, y: 0.0, w: 408.0, h: 300.0 })
+        setup_controls(0, content, target)
+        setup_transport(content, target)
+        assert get(ref_for("transport"), c"isHidden") != 0
+        let view = video_view(0.0, 54.0, 408.0, 246.0)
+        let player = get(get(Native.cls(c"AVPlayer"), c"new"), c"autorelease")
+        set(view, c"setPlayer:", player)
+        put("video", view)
+        let slider = ref_for("videoVolume")
+        Native.real(slider, Native.sel(c"setDoubleValue:"), 0.375)
+        transport_change(target, 0, slider)
+        assert Video.rate(player, Native.sel(c"volume")) == 0.375
+        transport_change(target, 0, ref_for("speaker"))
+        assert Video.rate(player, Native.sel(c"volume")) == 0.0
+        transport_change(target, 0, ref_for("speaker"))
+        assert Video.rate(player, Native.sel(c"volume")) == 0.375
+        assert setup_surface(content, view) != setup_surface(content, view)
+        for width in [408.0f64, 540.0, 676.0, 961.0] {
+            let _ = Native.frame(content, Native.sel(c"setFrame:"), Rect { x: 0.0, y: 0.0, w: width, h: 300.0 })
+            for progress in [0.0f64, 0.25, 0.5, 0.75, 1.0] {
+                draw_toolbar(progress)
+                let strip = ref_for(if progress < 0.5 { "photoStrip" } else { "transport" })
+                let frame = Native.bounds(strip, Native.sel(c"frame"))
+                if progress >= 0.5 {
+                    let seek = Native.bounds(ref_for("scrubber"), Native.sel(c"frame"))
+                    let volume = Native.bounds(slider, Native.sel(c"frame"))
+                    assert seek.x + seek.w <= Native.bounds(ref_for("duration"), Native.sel(c"frame")).x
+                    assert volume.x + volume.w <= Native.bounds(ref_for("videoFullScreen"), Native.sel(c"frame")).x
+                    if width >= 676.0 && progress == 1.0 {
+                        assert frame.w == 660.0
+                        assert seek.w == 165.0 && volume.w == 120.0
+                    }
+                }
+                let controls = get(strip, c"subviews")
+                for i in 0..get(controls, c"count") {
+                    let control = send(controls, c"objectAtIndex:", i)
+                    let tag = get(control, c"tag")
+                    if tag != 1 && tag != 13 && tag != 2 { continue }
+                    let r = Native.bounds(control, Native.sel(c"frame"))
+                    let offset = if tag == 1 { -43.0 } else if tag == 2 { 43.0 } else { 0.0 }
+                    assert frame.x + r.x + r.w / 2.0 == width / 2.0 + offset
+                }
+            }
+            assert Native.bounds(ref_for("scrubber"), Native.sel(c"frame")).w >= 34.0
+            toolbar_mode(false, true)
+            assert ref_for("toolbarTimer") != 0
+            draw_toolbar(0.4)
+            toolbar_mode(true, true)
+            assert Native.number(ref_for("toolbarStart"), Native.sel(c"doubleValue")) == 0.4
+            toolbar_mode(false, false)
+            assert ref_for("toolbarTimer") == 0
+            assert get(ref_for("transport"), c"isHidden") != 0
+        }
+    }
+}
