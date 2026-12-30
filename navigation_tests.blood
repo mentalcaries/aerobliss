@@ -40,7 +40,7 @@ test "AppKit right arrow reaches the viewer and updates selection" {
             assert get(control, c"image") != 0
             tags.push(get(control, c"tag"))
         }
-        assert tags == [20, 21, 1, 13, 2, 8, 9, 22]
+        assert tags == [24, 20, 21, 1, 13, 2, 8, 9, 22]
         // Verify the shortcut while there is no current file to move.
         let delete = ns("\u{7f}")
         let deletion = Events.key(Native.cls(c"NSEvent"), Native.sel(c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"), 10, Size { w: 0.0, h: 0.0 }, 1048576, 0.0, 0, 0, delete, delete, false, 51)
@@ -99,6 +99,17 @@ test "AppKit right arrow reaches the viewer and updates selection" {
         assert Native.size(landscape, Native.sel(c"size")).w == 1800.0
         display(wide)
         assert ref_for("fadeTimer") == 0
+        zoom(6)
+        set(target, c"viewerAction:", ref_for("zoomButton"))
+        assert zoom_destination() == 1.5
+        set(target, c"viewerAction:", ref_for("zoomButton"))
+        assert zoom_destination() == 2.0
+        request_zoom(3)
+        assert zoom_destination() == 1.5
+        request_percent(175)
+        assert zoom_destination() == 1.75
+        zoom(5)
+        assert ref_for("zoomTimer") == 0
         let first = ref_for("scroll")
         let scale = Native.number(first, Native.sel(c"magnification"))
         put("lastFrame", 0)

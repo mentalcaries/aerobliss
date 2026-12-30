@@ -1,0 +1,184 @@
+namespace viewer
+
+// A zero result means return to the preferred fit, including resize tracking.
+priv fn zoom_step(value: f64, fit: f64, tag: u64, at_fit: bool) -> f64 {
+    if at_fit && tag == 24 { return if fit == 4.0 { 3.0 } else { 4.0 } }
+    if at_fit && tag == 4 && fit >= 4.0 { return 1.0 }
+    let previous = std.num.min(MIN_MAGNIFICATION, fit)
+    for percent in [1u64, 2, 5, 10, 15, 25, 50, 75, 100, 150, 200, 300, 400] {
+        let step = percent.to_f64() / 100.0
+        if step < value - 0.00001 { previous = step }
+        if tag == 4 && step > value + 0.00001 {
+            if step == 4.0 && fit == 4.0 { return 0.0 }
+            return step
+        }
+    }
+    if tag == 24 && ((value > fit && previous <= fit) || (fit >= 4.0 && value == 1.0)) { return 0.0 }
+    if tag == 4 { 0.0 } else { previous }
+}
+
+priv fn zoom_destination() -> f64 needs { Native } {
+    if ref_for("zoomTimer") != 0 { return Native.number(ref_for("zoomTo"), Native.sel(c"doubleValue")) }
+    Native.number(ref_for("scroll"), Native.sel(c"magnification"))
+}
+
+priv fn view_center(scroll: u64) -> Size needs { Native } {
+    let rect = Native.bounds(get(scroll, c"contentView"), Native.sel(c"bounds"))
+    Size { w: rect.x + rect.w / 2.0, h: rect.y + rect.h / 2.0 }
+}
+
+priv fn magnify_at_center(scroll: u64, scale: f64) needs { Native } {
+    // Reading rounded clip bounds on every frame accumulates Retina pixel drift.
+    let center = if ref_for("zoomTimer") == 0 { view_center(scroll) } else {
+        Size {
+            w: Native.number(ref_for("zoomCenterX"), Native.sel(c"doubleValue")),
+            h: Native.number(ref_for("zoomCenterY"), Native.sel(c"doubleValue"))
+        }
+    }
+    Native.magnify(scroll, Native.sel(c"setMagnification:centeredAtPoint:"), scale, center)
+}
+
+priv fn zoom_timer(seconds: f64, repeating: bool) -> u64 needs { Native } {
+    Native.timer(Native.cls(c"NSTimer"), Native.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), seconds, ref_for("target"), Native.sel(c"viewerAction:"), 0, flag(repeating))
+}
+
+priv fn stop_zoom() needs { Native } {
+    let _ = get(ref_for("zoomTimer"), c"invalidate")
+    put("zoomTimer", 0)
+}
+
+priv fn reset_zoom_ui() needs { Native } {
+    stop_zoom()
+    let _ = get(ref_for("zoomHintTimer"), c"invalidate")
+    put("zoomHintTimer", 0)
+    set(ref_for("zoomHint"), c"setHidden:", 1)
+    let _ = get(ref_for("zoomPopover"), c"close")
+}
+
+priv fn reduce_motion() -> bool needs { Native } {
+    get(get(Native.cls(c"NSWorkspace"), c"sharedWorkspace"), c"accessibilityDisplayShouldReduceMotion") != 0
+}
+
+priv fn hide_zoom_hint() needs { Native } {
+    put("zoomHintTimer", 0)
+    let hint = ref_for("zoomHint")
+    Native.real(hint, Native.sel(c"setAlphaValue:"), 0.0)
+    if reduce_motion() { return }
+    let fade = send(Native.cls(c"CABasicAnimation"), c"animationWithKeyPath:", ns("opacity"))
+    set(fade, c"setFromValue:", boxed(1))
+    set(fade, c"setToValue:", boxed(0))
+    Native.real(fade, Native.sel(c"setDuration:"), 0.15)
+    let _ = Native.two(get(hint, c"layer"), Native.sel(c"addAnimation:forKey:"), fade, ns("zoomFade"))
+}
+
+priv fn show_zoom_hint() needs { Native } {
+    let content = get(ref_for("win"), c"contentView")
+    if content == 0 || ref_for("displayed") == 0 || get(ref_for("zoomPopover"), c"isShown") != 0 { return }
+    let hint = ref_for("zoomHint")
+    if hint == 0 {
+        let width = Native.bounds(content, Native.sel(c"bounds")).w
+        hint = make_view(c"NSView", Rect { x: (width - 82.0) / 2.0, y: 74.0, w: 82.0, h: 32.0 })
+        set(hint, c"setAutoresizingMask:", 5)
+        set(hint, c"setWantsLayer:", 1)
+        let layer = get(hint, c"layer")
+        let color = Native.double_box(get(Native.cls(c"NSColor"), c"blackColor"), Native.sel(c"colorWithAlphaComponent:"), 0.72)
+        set(layer, c"setBackgroundColor:", get(color, c"CGColor"))
+        Native.real(layer, Native.sel(c"setCornerRadius:"), 16.0)
+        let label = send(Native.cls(c"NSTextField"), c"labelWithString:", ns(""))
+        let _ = Native.frame(label, Native.sel(c"setFrame:"), Rect { x: 0.0, y: 7.0, w: 82.0, h: 18.0 })
+        set(label, c"setAlignment:", 1)
+        set(label, c"setTextColor:", get(Native.cls(c"NSColor"), c"whiteColor"))
+        set(label, c"setFont:", Native.symbol_config(Native.cls(c"NSFont"), Native.sel(c"monospacedDigitSystemFontOfSize:weight:"), 14.0, 0.23))
+        set(hint, c"addSubview:", label)
+        set(content, c"addSubview:", hint)
+        put("zoomHint", hint)
+        put("zoomHintText", label)
+    }
+    let percent = (zoom_destination() * 100.0 + 0.5).to_u64()
+    set(ref_for("zoomHintText"), c"setStringValue:", ns(if percent == 0 { "<1%" } else { "$percent%" }))
+    set(get(hint, c"layer"), c"removeAnimationForKey:", ns("zoomFade"))
+    set(hint, c"setHidden:", 0)
+    Native.real(hint, Native.sel(c"setAlphaValue:"), 1.0)
+    let _ = get(ref_for("zoomHintTimer"), c"invalidate")
+    put("zoomHintTimer", zoom_timer(0.65, false))
+}
+
+priv fn end_zoom(scale: f64, tag: u64) needs { Native } {
+    if tag == 5 || tag == 7 { zoom(tag) }
+    else {
+        let scroll = ref_for("scroll")
+        magnify_at_center(scroll, scale)
+        stop_zoom()
+        sync_slider(scroll)
+        refine_for_zoom()
+    }
+    show_zoom_hint()
+}
+
+priv fn zoom_tick() needs { Native } {
+    let t = (Native.now() - Native.number(ref_for("zoomStart"), Native.sel(c"doubleValue"))) / 0.15
+    let to = zoom_destination()
+    if t >= 1.0 {
+        end_zoom(to, get(ref_for("zoomMode"), c"unsignedLongLongValue"))
+        return
+    }
+    let from = Native.number(ref_for("zoomFrom"), Native.sel(c"doubleValue"))
+    let eased = t * t * (3.0 - 2.0 * t)
+    magnify_at_center(ref_for("scroll"), (from.log2() + (to.log2() - from.log2()) * eased).exp2())
+}
+
+priv fn animate_zoom(tag: u64, scale: f64) needs { Native } {
+    if ref_for("displayed") == 0 { return }
+    stop_zoom()
+    let _ = get(ref_for("zoomHintTimer"), c"invalidate")
+    put("zoomHintTimer", 0)
+    set(ref_for("zoomHint"), c"setHidden:", 1)
+    finish_turn()
+    let current = zoom_destination()
+    put("zoomMode", boxed(tag))
+    if current == scale || reduce_motion() {
+        end_zoom(scale, tag)
+        return
+    }
+    // Rapid presses step from the destination but start at the current frame.
+    let center = view_center(ref_for("scroll"))
+    put("zoomCenterX", toolbar_value(center.w))
+    put("zoomCenterY", toolbar_value(center.h))
+    put("zoomFrom", toolbar_value(current))
+    put("zoomTo", toolbar_value(scale))
+    put("zoomStart", toolbar_value(Native.now()))
+    put("zoomTimer", zoom_timer(1.0 / 120.0, true))
+}
+
+priv fn request_percent(percent: u64) needs { Native } {
+    if percent >= 1 && percent <= 6400 { animate_zoom(4, percent.to_f64() / 100.0) }
+}
+
+priv fn request_zoom(tag: u64) needs { Native } {
+    let bitmap = get(ref_for("image"), c"image")
+    if bitmap == 0 || ref_for("displayed") == 0 { return }
+    let size = Native.size(bitmap, Native.sel(c"size"))
+    let viewport = Native.size(ref_for("scroll"), Native.sel(c"contentSize"))
+    let fit = fit_scale(size, viewport, if tag == 7 { 2 } else { scaling_mode() })
+    if tag == 5 || tag == 7 { animate_zoom(tag, fit); return }
+    if tag == 6 { animate_zoom(tag, 1.0); return }
+    let mode = get(ref_for("zoomMode"), c"unsignedLongLongValue")
+    let step = zoom_step(zoom_destination(), fit, tag, mode == 0 || mode == 5)
+    if step == 0.0 { animate_zoom(5, fit) } else { animate_zoom(tag, step) }
+}
+
+test "zoom presets step from arbitrary scales and cycle to fit" {
+    assert zoom_step(0.32, 0.32, 4, true) == 0.5
+    assert zoom_step(1.0, 1.0, 4, true) == 1.5
+    assert zoom_step(1.5, 1.0, 4, false) == 2.0
+    assert zoom_step(1.75, 1.0, 3, false) == 1.5
+    assert zoom_step(2.0, 1.0, 24, false) == 1.5
+    assert zoom_step(0.01, 0.32, 3, false) == 0.01
+    for fit in [0.32f64, 1.0, 4.0, 8.0] {
+        let last = if fit == 4.0 { 3.0f64 } else { 4.0 }
+        assert zoom_step(last, fit, 4, false) == 0.0
+        assert zoom_step(fit, fit, 24, true) == last
+        let first = zoom_step(fit, fit, 4, true)
+        assert zoom_step(first, fit, 24, false) == 0.0
+    }
+}

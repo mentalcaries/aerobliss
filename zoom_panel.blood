@@ -1,0 +1,70 @@
+namespace viewer
+
+// Zero signals invalid input; the smallest selectable zoom is 1%.
+priv fn parse_zoom_percent(input: str) -> u64 {
+    let text = input.trim()
+    let digits = if text.ends_with("%") { text[0..text.len() - 1].trim() } else { text }
+    let percent = std.num.parse_u64(digits) ?? 0
+    if percent <= 6400 { percent } else { 0 }
+}
+
+priv fn submit_percent(sender: u64) needs { Native } {
+    let percent = parse_zoom_percent(text_of(get(sender, c"stringValue")))
+    if percent == 0 { sync_slider(ref_for("scroll")) }
+    else { request_percent(percent) }
+}
+
+priv fn zoom_button(panel: u64, title: str, tag: u64, frame: Rect) needs { Native } {
+    let b = Native.three(Native.cls(c"NSButton"), Native.sel(c"buttonWithTitle:target:action:"), ns(title), ref_for("target"), Native.sel(c"viewerAction:"))
+    set(b, c"setTag:", tag)
+    let _ = Native.frame(b, Native.sel(c"setFrame:"), frame)
+    if tag == 3 || tag == 4 {
+        set(b, c"setAccessibilityLabel:", ns(if tag == 3 { "Zoom out" } else { "Zoom in" }))
+    }
+    set(panel, c"addSubview:", b)
+}
+
+priv fn build_zoom_panel() -> u64 needs { Native } {
+    let panel = make_view(c"NSView", Rect { x: 0.0, y: 0.0, w: 304.0, h: 88.0 })
+    zoom_button(panel, "−", 3, Rect { x: 14.0, y: 51.0, w: 34.0, h: 24.0 })
+    let slider = make_view(c"NSSlider", Rect { x: 54.0, y: 52.0, w: 126.0, h: 22.0 })
+    set(slider, c"setTarget:", ref_for("target"))
+    set(slider, c"setAction:", Native.sel(c"pvZoomSlider:"))
+    set(slider, c"setContinuous:", 1)
+    set(slider, c"setAccessibilityLabel:", ns("Magnification"))
+    set(panel, c"addSubview:", slider)
+    put("zoomSlider", slider)
+    zoom_button(panel, "+", 4, Rect { x: 186.0, y: 51.0, w: 34.0, h: 24.0 })
+
+    let field = make_view(c"NSTextField", Rect { x: 228.0, y: 51.0, w: 62.0, h: 24.0 })
+    set(field, c"setEditable:", 1)
+    set(field, c"setAlignment:", 2)
+    set(field, c"setBezelStyle:", 1)
+    set(field, c"setUsesSingleLineMode:", 1)
+    set(field, c"setAccessibilityLabel:", ns("Zoom percentage"))
+    set(field, c"setToolTip:", ns("Enter a whole percentage from 1 to 6400"))
+    set(field, c"setTag:", 25)
+    set(field, c"setTarget:", ref_for("target"))
+    set(field, c"setAction:", Native.sel(c"viewerAction:"))
+    set(panel, c"addSubview:", field)
+    put("zoomPercent", field)
+
+    zoom_button(panel, "Fit", 26, Rect { x: 14.0, y: 13.0, w: 63.0, h: 24.0 })
+    zoom_button(panel, "100%", 27, Rect { x: 85.0, y: 13.0, w: 63.0, h: 24.0 })
+    zoom_button(panel, "150%", 28, Rect { x: 156.0, y: 13.0, w: 63.0, h: 24.0 })
+    zoom_button(panel, "200%", 29, Rect { x: 227.0, y: 13.0, w: 63.0, h: 24.0 })
+    panel
+}
+
+test "zoom percentage accepts whole values with optional percent and whitespace" {
+    assert parse_zoom_percent("1") == 1
+    assert parse_zoom_percent(" 150% ") == 150
+    assert parse_zoom_percent("\t200 %\n") == 200
+    assert parse_zoom_percent("6400%") == 6400
+}
+
+test "zoom percentage rejects malformed and out of range values" {
+    for input in ["", " % ", "0%", "6401", "-1", "1.5", "1 2", "12%%", "15x", "18446744073709551616"] {
+        assert parse_zoom_percent(input) == 0
+    }
+}

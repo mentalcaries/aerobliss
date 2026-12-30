@@ -187,6 +187,7 @@ pub fn complete(_target: u64, _cmd: u64, req: u64) needs { Native } {
 }
 
 priv fn show(path: u64) needs { Native, Video } {
+    reset_zoom_ui()
     cancel_turn()
     let win = ref_for("win")
     let movie = is_movie(text_of(path))
@@ -245,6 +246,7 @@ priv fn slide(stop: bool) needs { Native } {
 }
 
 pub fn empty_view() needs { Native } {
+    reset_zoom_ui()
     cancel_turn()
     stop_fade()
     cancel_refinement()
@@ -296,6 +298,8 @@ priv fn advance(tag: u64, auto: bool) needs { Native, Video } {
 @c_fn("pv_action")
 pub fn action(_target: u64, _cmd: u64, sender: u64) needs { Native, Video, Rotation, Trash, ZoomRuntime, DefaultsRuntime } {
     if sender == 0 { start(ref_for("incoming")); return }
+    if sender == ref_for("zoomTimer") { zoom_tick(); return }
+    if sender == ref_for("zoomHintTimer") { hide_zoom_hint(); return }
     if sender == ref_for("turnTimer") { finish_turn(); return }
     if sender == ref_for("readyTimer") { check_video(); return }
     if sender == ref_for("fadeTimer") { release_spare(); return }
@@ -305,7 +309,7 @@ pub fn action(_target: u64, _cmd: u64, sender: u64) needs { Native, Video, Rotat
     let win = ref_for("win")
     match tag {
         1 | 2 | 14 | 15 => advance(tag, false)
-        3 | 4 | 5 | 6 => zoom(tag)
+        3 | 4 | 5 | 6 => request_zoom(tag)
         7 => set(win, c"toggleFullScreen:", 0)
         8 | 9 => { slide(true); rotate_current(tag) }
         18 => {
@@ -314,6 +318,15 @@ pub fn action(_target: u64, _cmd: u64, sender: u64) needs { Native, Video, Rotat
         }
         20 => zoom_popup(sender)
         21 => toggle_zoom()
+        24 => {
+            let flags = get(get(app(), c"currentEvent"), c"modifierFlags")
+            request_zoom(if flags & 524288 != 0 { 24 } else { 4 })
+        }
+        25 => submit_percent(sender)
+        26 => request_zoom(5)
+        27 => request_zoom(6)
+        28 => request_percent(150)
+        29 => request_percent(200)
         23 => default_settings()
         22 => {
             slide(true)

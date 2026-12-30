@@ -12,6 +12,7 @@ pub struct TurnTransform {
 }
 
 priv fn reload_turn(path: u64, bytes: u64, clockwise: bool) needs { Native } {
+    reset_zoom_ui()
     // Invalidate pre-save loads and prefetches without losing folder navigation.
     put("session", get(get(Native.cls(c"NSObject"), c"new"), c"autorelease"))
     for key in ["load", "prefetch", "scan"] {

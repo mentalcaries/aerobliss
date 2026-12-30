@@ -78,6 +78,7 @@ priv fn center_zoom(scroll: u64, size: Size, scale: f64) needs { Native } {
 }
 
 pub fn zoom(tag: u64) needs { Native } {
+    stop_zoom()
     finish_turn()
     let scroll = ref_for("scroll")
     let image = ref_for("image")
@@ -100,13 +101,6 @@ pub fn zoom(tag: u64) needs { Native } {
             center_zoom(scroll, size, if tag == 6 { 1.0 } else { fit })
             zoom_limits(scroll, fit, if tag == 6 { 1.0 } else { fit })
         }
-        3 | 4 => {
-            put("zoomMode", boxed(tag))
-            let value = if tag == 3 { current / 1.4 } else { current * 1.4 }
-            let min = Native.number(scroll, Native.sel(c"minMagnification"))
-            let max = Native.number(scroll, Native.sel(c"maxMagnification"))
-            Native.real(scroll, Native.sel(c"setMagnification:"), std.num.clamp(value, min, max))
-        }
         _ => {}
     }
     sync_slider(scroll)
@@ -114,11 +108,10 @@ pub fn zoom(tag: u64) needs { Native } {
 }
 
 priv fn toggle_zoom() needs { Native } {
-    let scroll = ref_for("scroll")
-    let value = Native.number(scroll, Native.sel(c"magnification"))
+    let value = zoom_destination()
     if value > 0.999 && value < 1.001 {
-        zoom(if scaling_mode() == 0 { 7 } else { 5 })
-    } else { zoom(6) }
+        request_zoom(if scaling_mode() == 0 { 7 } else { 5 })
+    } else { request_zoom(6) }
 }
 
 @c_fn("pv_zoom_click")
@@ -161,19 +154,24 @@ pub fn zoom_resize(_target: u64, _cmd: u64, notification: u64) needs { Native } 
 }
 
 @c_fn("pv_zoom_magnify")
-pub fn zoom_live_magnify(_target: u64, _cmd: u64, _notification: u64) needs { Native } {
+pub fn zoom_live_magnify(_target: u64, _cmd: u64, notification: u64) needs { Native } {
+    if get(notification, c"object") != ref_for("scroll") { return }
+    stop_zoom()
     finish_turn()
     put("zoomMode", boxed(4))
+    if text_of(get(notification, c"name")) == "NSScrollViewWillStartLiveMagnifyNotification" { return }
     sync_slider(ref_for("scroll"))
     refine_for_zoom()
+    show_zoom_hint()
 }
 
 @c_fn("pv_zoom_slider")
 pub fn zoom_slider_changed(_target: u64, _cmd: u64, slider: u64) needs { Native } {
+    stop_zoom()
     finish_turn()
     let scroll = ref_for("scroll")
     put("zoomMode", boxed(4))
-    Native.real(scroll, Native.sel(c"setMagnification:"), Native.number(slider, Native.sel(c"doubleValue")).exp2())
+    magnify_at_center(scroll, Native.number(slider, Native.sel(c"doubleValue")).exp2())
     sync_slider(scroll)
     refine_for_zoom()
 }
@@ -212,40 +210,31 @@ pub fn configure_zoom(scroll: u64, image: u64, target: u64) needs { Native, Zoom
     // Observe the clip's frame, which reflects the viewport after AppKit tiles it.
     set(clip, c"setPostsFrameChangedNotifications:", 1)
     ZoomRuntime.observe(notifications, Native.sel(c"addObserver:selector:name:object:"), target, Native.sel(c"pvZoomResize:"), ns("NSViewFrameDidChangeNotification"), clip)
+    ZoomRuntime.observe(notifications, Native.sel(c"addObserver:selector:name:object:"), target, Native.sel(c"pvZoomMagnify:"), ns("NSScrollViewWillStartLiveMagnifyNotification"), scroll)
     ZoomRuntime.observe(notifications, Native.sel(c"addObserver:selector:name:object:"), target, Native.sel(c"pvZoomMagnify:"), ns("NSScrollViewDidEndLiveMagnifyNotification"), scroll)
 }
 
 pub fn zoom_popup(sender: u64) needs { Native, ZoomRuntime } {
-    if get(ref_for("image"), c"image") == 0 || get(sender, c"window") == 0 { return }
+    if ref_for("displayed") == 0 || get(sender, c"window") == 0 { return }
     let popover = ref_for("zoomPopover")
     if get(popover, c"isShown") != 0 {
         let _ = get(popover, c"close")
         return
     }
     if popover == 0 {
-        let panel = make_view(c"NSView", Rect { x: 0.0, y: 0.0, w: 250.0, h: 50.0 })
-        let slider = make_view(c"NSSlider", Rect { x: 14.0, y: 14.0, w: 165.0, h: 22.0 })
-        set(slider, c"setTarget:", ref_for("target"))
-        set(slider, c"setAction:", Native.sel(c"pvZoomSlider:"))
-        set(slider, c"setContinuous:", 1)
-        set(slider, c"setAccessibilityLabel:", ns("Magnification"))
-        set(panel, c"addSubview:", slider)
-        put("zoomSlider", slider)
-        let label = send(Native.cls(c"NSTextField"), c"labelWithString:", ns(""))
-        let _ = Native.frame(label, Native.sel(c"setFrame:"), Rect { x: 184.0, y: 15.0, w: 52.0, h: 19.0 })
-        set(label, c"setAlignment:", 1)
-        set(panel, c"addSubview:", label)
-        put("zoomPercent", label)
+        let panel = build_zoom_panel()
 
         let controller = get(get(Native.cls(c"NSViewController"), c"new"), c"autorelease")
         set(controller, c"setView:", panel)
         popover = get(get(Native.cls(c"NSPopover"), c"new"), c"autorelease")
         set(popover, c"setContentViewController:", controller)
         set(popover, c"setBehavior:", 1)
+        set(popover, c"setAnimates:", 0)
         put("zoomPopover", popover)
     }
     sync_slider(ref_for("scroll"))
-    ZoomRuntime.show_popover(popover, Native.sel(c"showRelativeToRect:ofView:preferredEdge:"), Native.bounds(sender, Native.sel(c"bounds")), sender, 3)
+    let edge = if get(sender, c"isFlipped") != 0 { 1u64 } else { 3u64 }
+    ZoomRuntime.show_popover(popover, Native.sel(c"showRelativeToRect:ofView:preferredEdge:"), Native.bounds(sender, Native.sel(c"bounds")), sender, edge)
 }
 
 test "fit magnification respects aspect ratio and optional enlargement" {

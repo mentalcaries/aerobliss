@@ -18,10 +18,11 @@ signature, notarization and stapling.
 | ⌘O | Open a file |
 | ← / → | Previous / next in filename order |
 | ↑ / ↓ | First / last |
-| ⌘+ / ⌘− | Zoom in / out |
+| ⌘+ / ⌘− | Next / previous zoom preset |
 | ⌘0 / ⌘1 | Return to preferred scaling / view at actual size |
 | Double-click | Toggle fit and actual size |
-| Magnifying glass | Open the zoom slider |
+| Magnifying glass | Next zoom preset; Option-click for the previous preset |
+| Chevron beside the magnifying glass | Zoom presets, continuous slider and editable percentage |
 | ⌘R / ⇧⌘R | Rotate right / left and **save the change to disk** |
 | ⌘Delete | Move the current file to the Mac Trash |
 | ⌘Z | Undo the latest move to Trash or saved rotation in this session |
@@ -46,6 +47,11 @@ Choose a scaling mode in **Photo Viewer → Settings**:
 - **Fill Window** scales proportionally to the largest size that fits without cropping.
 
 Animated GIFs use native playback and scaling. Manual zoom works in every mode.
+From 100%, click through 150%, 200%, 300%, and 400%, then back to your
+preferred fit. Smaller steps are available below 100%. For a precise zoom,
+type a whole percentage from 1 to 6400 in the popover and press Return.
+Navigating to a new photo restores your preferred fit.
+
 Photos and videos dissolve over 150 ms. Leaving a video pauses it immediately.
 Its last frame stays visible until the next photo or video is ready.
 Rapid browsing, Reduce Motion, and turning off
