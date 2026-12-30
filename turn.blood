@@ -2,6 +2,94 @@ namespace viewer
 
 const QUARTER_TURN: f64 = 1.5707963267948966
 
+@derive(Copy)
+priv struct TurnPose { scale: f64, x: f64, y: f64 }
+
+@derive(Copy)
+priv struct TurnView {
+    mode: u64, zoom: f64, focus: Size, angle: f64, start: TurnPose
+}
+
+priv fn no_turn() -> TurnView {
+    TurnView {
+        mode: 0, zoom: 1.0, focus: Size { w: 0.5, h: 0.5 }, angle: 0.0,
+        start: TurnPose { scale: 1.0, x: 0.0, y: 0.0 }
+    }
+}
+
+// Use normalized coordinates measured from the bottom left. The logical
+// document can change dimensions and backing resolution between decodes.
+priv fn rotated_focus(point: Size, angle: f64) -> Size needs { Native } {
+    let c = Native.cosine(angle)
+    let s = Native.sine(angle)
+    let x = point.w - 0.5
+    let y = point.h - 0.5
+    Size { w: 0.5 + x * c + y * s, h: 0.5 - x * s + y * c }
+}
+
+priv fn photo_focus(scroll: u64, size: Size) -> Size needs { Native } {
+    let center = view_center(scroll)
+    let y = center.h / size.h
+    Size { w: center.w / size.w, h: if get(get(scroll, c"contentView"), c"isFlipped") != 0 { 1.0 - y } else { y } }
+}
+
+priv fn photo_pose(size: Size, focus: Size, scale: f64) -> TurnPose {
+    TurnPose { scale, x: (0.5 - focus.w) * size.w * scale, y: (0.5 - focus.h) * size.h * scale }
+}
+
+priv fn capture_turn(scroll: u64) -> TurnView needs { Native } {
+    let size = Native.size(get(ref_for("image"), c"image"), Native.sel(c"size"))
+    let zoom = Native.number(scroll, Native.sel(c"magnification"))
+    let focus = photo_focus(scroll, size)
+    let delta = Native.number(ref_for("turnAngle"), Native.sel(c"doubleValue"))
+    let start = photo_pose(size, focus, zoom)
+    // During a repeated turn the document already has its target geometry.
+    // Start the next animation from the frame actually on screen instead.
+    let layer = get(ref_for("turnLayer"), c"presentationLayer")
+    if layer != 0 {
+        let matrix = Native.layer_transform(layer, Native.sel(c"transform"))
+        let scale = Native.hypot(matrix.a, matrix.b)
+        if scale > 0.0 { start = TurnPose { scale, x: matrix.m, y: matrix.n } }
+    }
+    let mode = get(ref_for("zoomMode"), c"unsignedLongLongValue")
+    let old_fit = fit_scale(size, Native.size(scroll, Native.sel(c"contentSize")), 2)
+    if mode != 0 && mode != 5 && disabled("FitAfterRotation") && zoom > old_fit + 0.00001 { mode = 7 }
+    TurnView {
+        mode, zoom,
+        focus: rotated_focus(focus, delta), angle: remaining_turn() + delta, start
+    }
+}
+
+priv fn turn_origin(center: f64, extent: f64, visible: f64) -> f64 {
+    if extent <= visible { return (extent - visible) / 2.0 }
+    std.num.clamp(center - visible / 2.0, 0.0, extent - visible)
+}
+
+priv fn restore_turn_view(turn: TurnView, image: u64) needs { Native } {
+    let scroll = ref_for("scroll")
+    let size = Native.size(image, Native.sel(c"size"))
+    let viewport = Native.size(scroll, Native.sel(c"contentSize"))
+    let fit = fit_scale(size, viewport, 2)
+    if turn.mode == 0 || turn.mode == 5 { zoom(5); return }
+    if turn.mode == 7 || (disabled("FitAfterRotation") && turn.zoom > fit + 0.00001) { zoom(7); return }
+    put("zoomMode", boxed(turn.mode))
+    Native.set_size(ref_for("image"), Native.sel(c"setFrameSize:"), size)
+    zoom_limits(scroll, fit, turn.zoom)
+    let clip = get(scroll, c"contentView")
+    let y = if get(clip, c"isFlipped") != 0 { 1.0 - turn.focus.h } else { turn.focus.h }
+    let center = Size { w: turn.focus.w * size.w, h: y * size.h }
+    Native.magnify(scroll, Native.sel(c"setMagnification:centeredAtPoint:"), turn.zoom, center)
+    // AppKit may skip centering when the reused surface already has this zoom.
+    let bounds = Native.bounds(clip, Native.sel(c"bounds"))
+    Native.set_size(clip, Native.sel(c"scrollToPoint:"), Size {
+        w: turn_origin(center.w, size.w, bounds.w),
+        h: turn_origin(center.h, size.h, bounds.h)
+    })
+    set(scroll, c"reflectScrolledClipView:", clip)
+    sync_slider(scroll)
+    refine_for_zoom()
+}
+
 // CATransform3D, in Core Animation's column order.
 @repr(C)
 pub struct TurnTransform {
@@ -37,7 +125,7 @@ priv fn finish_turn() needs { Native } {
     let _ = get(ref_for("turnOverlay"), c"removeFromSuperview")
     put("turnOverlay", 0)
     Native.real(ref_for("image"), Native.sel(c"setAlphaValue:"), 1.0)
-    for key in ["turnLayer", "turnTimer", "turnStart", "turnDuration", "turnFrom"] { put(key, 0) }
+    for key in ["turnLayer", "turnTimer", "turnStart", "turnDuration", "turnFrom", "turnLead"] { put(key, 0) }
 }
 
 priv fn cancel_turn() needs { Native } {
@@ -52,30 +140,42 @@ priv fn turn_progress(t: f64) -> f64 {
 
 priv fn remaining_turn() -> f64 needs { Native } {
     if ref_for("turnLayer") == 0 { return 0.0 }
-    let elapsed = Native.now() - Native.number(ref_for("turnStart"), Native.sel(c"doubleValue"))
+    let elapsed = Native.now() - Native.number(ref_for("turnStart"), Native.sel(c"doubleValue")) - Native.number(ref_for("turnLead"), Native.sel(c"doubleValue"))
     let duration = Native.number(ref_for("turnDuration"), Native.sel(c"doubleValue"))
     let from = Native.number(ref_for("turnFrom"), Native.sel(c"doubleValue"))
     from * turn_progress(std.num.clamp(elapsed / duration, 0.0, 1.0))
 }
 
-priv fn turn_matrix(size: Size, viewport: Size, angle: f64, mode: u64) -> TurnTransform needs { Native } {
+priv fn turn_scale(size: Size, viewport: Size, angle: f64, cap: f64) -> f64 needs { Native } {
     let c = Native.cosine(angle)
     let s = Native.sine(angle)
     let ac = std.num.max(c, -c)
     let abs_sin = std.num.max(s, -s)
     let bounds = Size { w: size.w * ac + size.h * abs_sin, h: size.w * abs_sin + size.h * ac }
-    let scale = fit_scale(bounds, viewport, mode)
+    std.num.min(cap, fit_scale(bounds, viewport, 2))
+}
+
+priv fn turn_matrix(angle: f64, pose: TurnPose) -> TurnTransform needs { Native } {
+    let c = Native.cosine(angle)
+    let s = Native.sine(angle)
+    let scale = pose.scale
     TurnTransform {
         a: c * scale, b: s * scale, c: 0.0, d: 0.0,
         e: -s * scale, f: c * scale, g: 0.0, h: 0.0,
         i: 0.0, j: 0.0, k: 1.0, l: 0.0,
-        m: 0.0, n: 0.0, o: 0.0, p: 1.0
+        m: pose.x, n: pose.y, o: 0.0, p: 1.0
     }
 }
 
-// Start the new bitmap at the old orientation. Only the temporary layer
-// rotates; the document underneath is already centered at its final fit.
-priv fn animate_turn(image: u64, angle: f64) needs { Native } {
+priv fn blend_pose(outer: TurnPose, fit: f64, fraction: f64) -> TurnPose {
+    let scale = (fit.log2() + fraction * (outer.scale.log2() - fit.log2())).exp2()
+    let distance = if outer.scale > fit { (scale - fit) / (outer.scale - fit) } else { fraction }
+    TurnPose { scale, x: outer.x * distance, y: outer.y * distance }
+}
+
+// The document underneath already shows the final, scroll-constrained crop.
+priv fn animate_turn(image: u64, turn: TurnView) needs { Native } {
+    let angle = turn.angle
     let magnitude = std.num.max(angle, -angle)
     if magnitude < 0.001 || disabled("NoTurn") ||
         get(get(Native.cls(c"NSWorkspace"), c"sharedWorkspace"), c"accessibilityDisplayShouldReduceMotion") != 0 { return }
@@ -92,11 +192,28 @@ priv fn animate_turn(image: u64, angle: f64) needs { Native } {
     set(layer, c"setContents:", cg)
     set(layer, c"setMinificationFilter:", ns("trilinear"))
     let values = get(Native.cls(c"NSMutableArray"), c"array")
-    let mode = scaling_mode()
-    let duration = std.num.clamp(0.24 * magnitude / QUARTER_TURN, 0.12, 0.42)
-    for i in 0..61u64 {
-        let rotation = angle * turn_progress(i.to_f64() / 60.0)
-        let matrix = turn_matrix(size, viewport, rotation, mode)
+    let end = photo_pose(size, photo_focus(scroll, size), Native.number(scroll, Native.sel(c"magnification")))
+    let cap = std.num.max(turn.start.scale, end.scale)
+    let before = std.num.min(turn.start.scale, turn_scale(size, viewport, angle, cap))
+    let after = std.num.min(end.scale, turn_scale(size, viewport, 0.0, cap))
+    let displaced = Native.hypot(turn.start.x, turn.start.y) > 1.0
+    let lead = if turn.start.scale > before + 0.00001 || displaced { 0.1f64 } else { 0.0 }
+    let tail = if end.scale > after + 0.00001 { 0.1f64 } else { 0.0 }
+    let spin = std.num.clamp(0.24 * magnitude / QUARTER_TURN, 0.12, 0.44 - lead - tail)
+    let duration = lead + spin + tail
+    for i in 0..91u64 {
+        let time = duration * i.to_f64() / 90.0
+        let remaining = turn_progress(std.num.clamp((time - lead) / spin, 0.0, 1.0))
+        let rotation = angle * remaining
+        let pose = if time < lead {
+            blend_pose(turn.start, before, turn_progress(time / lead))
+        } else if tail > 0.0 && time > lead + spin {
+            blend_pose(end, after, turn_progress(std.num.max(0.0, (duration - time) / tail)))
+        } else {
+            let limit = before * remaining + after * (1.0 - remaining)
+            TurnPose { scale: turn_scale(size, viewport, rotation, limit), x: 0.0, y: 0.0 }
+        }
+        let matrix = turn_matrix(rotation, pose)
         let value = Native.transform_value(Native.cls(c"NSValue"), Native.sel(c"valueWithCATransform3D:"), matrix)
         set(values, c"addObject:", value)
     }
@@ -109,14 +226,34 @@ priv fn animate_turn(image: u64, angle: f64) needs { Native } {
     set(overlay, c"setWantsLayer:", 1)
     set(content, c"addSubview:", overlay)
     put("turnOverlay", overlay)
+    set(get(overlay, c"layer"), c"setMasksToBounds:", 1)
     set(get(overlay, c"layer"), c"addSublayer:", layer)
     Native.real(ref_for("image"), Native.sel(c"setAlphaValue:"), 0.0)
     let _ = Native.two(layer, Native.sel(c"addAnimation:forKey:"), animation, ns("turn"))
     put("turnLayer", layer)
     put("turnStart", toolbar_value(Native.now()))
-    put("turnDuration", toolbar_value(duration))
+    put("turnLead", toolbar_value(lead))
+    put("turnDuration", toolbar_value(spin))
     put("turnFrom", toolbar_value(angle))
     put("turnTimer", Native.timer(Native.cls(c"NSTimer"), Native.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), duration + 0.02, ref_for("target"), Native.sel(c"viewerAction:"), 0, 0))
+}
+
+test "zoomed turns map the focal point and undo restores it" {
+    assert turn_origin(10.0, 800.0, 400.0) == 0.0
+    assert turn_origin(790.0, 800.0, 400.0) == 400.0
+    assert turn_origin(10.0, 400.0, 800.0) == -200.0
+    provide { Native } {
+        let focus = Size { w: 0.25, h: 0.625 }
+        let right = rotated_focus(focus, QUARTER_TURN)
+        assert right.w == 0.625 && right.h == 0.75
+        let undo = rotated_focus(right, -QUARTER_TURN)
+        assert undo.w == focus.w && undo.h == focus.h
+        let pose = photo_pose(Size { w: 800.0, h: 1200.0 }, right, 2.0)
+        let fit = blend_pose(pose, 0.5, 0.0)
+        assert fit.scale == 0.5 && fit.x == 0.0 && fit.y == 0.0
+        let restored = blend_pose(pose, 0.5, 1.0)
+        assert restored.scale == 2.0 && restored.x == -200.0 && restored.y == -600.0
+    }
 }
 
 test "quarter turns fit all four corners and undo reverses the direction" {
@@ -127,8 +264,9 @@ test "quarter turns fit all four corners and undo reverses the direction" {
         assert turn_progress(1.0) == 0.0
         for i in 0..61u64 {
             let angle = QUARTER_TURN * turn_progress(i.to_f64() / 60.0)
-            let right = turn_matrix(size, viewport, angle, 0)
-            let left = turn_matrix(size, viewport, -angle, 0)
+            let pose = TurnPose { scale: turn_scale(size, viewport, angle, 1.0), x: 0.0, y: 0.0 }
+            let right = turn_matrix(angle, pose)
+            let left = turn_matrix(-angle, pose)
             assert right.b == -left.b && right.a == left.a
             assert right.a * size.w + right.b * size.h <= viewport.w + 0.0001
             assert right.b * size.w + right.a * size.h <= viewport.h + 0.0001

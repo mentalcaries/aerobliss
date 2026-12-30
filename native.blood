@@ -7,6 +7,8 @@ pub extern service Native {
     fn sine(angle: f64) -> f64 = "sin"
     fn cosine(angle: f64) -> f64 = "cos"
     fn transform_value(o: u64, s: u64, move transform: TurnTransform) -> u64 = "objc_msgSend"
+    fn layer_transform(o: u64, s: u64) -> TurnTransform = "objc_msgSend"
+    fn hypot(x: f64, y: f64) -> f64 = "hypot"
     fn symbol_config(o: u64, s: u64, size: f64, weight: f64) -> u64 = "objc_msgSend"
     fn replace(o: u64, s: u64, original: u64, replacement: u64, backup: u64, options: u64, result: u64, error: u64) -> bool = "objc_msgSend"
     fn temp_dir(o: u64, s: u64, dir: u64, domain: u64, url: u64, create: u64, error: u64) -> u64 = "objc_msgSend"

@@ -59,8 +59,12 @@ crossfades skip the animation. If you press Trash, Rotate or Undo during a
 dissolve, the first press finishes revealing the selected file. Press again
 to apply the command.
 
-Saved rotations turn the photo in place over 240 ms and return to the
-preferred fit. Additional turns continue from the current angle. Undo turns
+Saved rotations take 240 ms, plus up to 100 ms each to zoom out and back in.
+In Settings, **Fit after rotation** (default) leaves the whole photo visible
+if either orientation would be cropped. **Restore previous zoom** keeps your
+magnification and centers the same detail as far as the photo edges allow.
+Both keep a manual zoom that fits in both orientations. Fit mode automatically
+adapts to the new orientation. Additional turns continue from the current angle. Undo turns
 back one step. Turn off **Animate photo rotation** in Settings for immediate
 updates. Reduce Motion also disables this animation.
 

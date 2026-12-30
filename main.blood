@@ -93,6 +93,8 @@ pub fn main() {
     provide { Native, DelegateRuntime, ZoomRuntime, ApplicationRuntime, std.sys.Host } {
         let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
         let application = viewer_app()
+        let defaults = Native.two(Native.cls(c"NSDictionary"), Native.sel(c"dictionaryWithObject:forKey:"), boxed(1), ns("FitAfterRotation"))
+        set(get(Native.cls(c"NSUserDefaults"), c"standardUserDefaults"), c"registerDefaults:", defaults)
         let _ = send(application, c"setActivationPolicy:", 0)
         dock_icon(application)
         let win = Native.window(get(Native.cls(c"NSWindow"), c"alloc"), Native.sel(c"initWithContentRect:styleMask:backing:defer:"), Rect { x: 0.0, y: 0.0, w: 960.0, h: 660.0 }, 15, 2, 0)

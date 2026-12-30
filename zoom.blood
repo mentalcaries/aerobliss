@@ -141,6 +141,7 @@ pub fn zoom_resize(_target: u64, _cmd: u64, notification: u64) needs { Native } 
         let bitmap = get(ref_for("image"), c"image")
         Native.set_size(ref_for("image"), Native.sel(c"setFrameSize:"), Native.size(bitmap, Native.sel(c"size")))
     } else if object != get(ref_for("scroll"), c"contentView") { return }
+    finish_turn()
     if ref_for("zoomMode") == 0 { zoom(5) }
     else if get(ref_for("zoomMode"), c"unsignedLongLongValue") == 7 { zoom(7) }
     else {

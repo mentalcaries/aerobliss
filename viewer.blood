@@ -9,14 +9,23 @@ priv fn flag(b: bool) -> u64 { if b { 1 } else { 0 } }
 priv fn settings() needs { Native } {
     let alert = get(get(Native.cls(c"NSAlert"), c"new"), c"autorelease")
     set(alert, c"setMessageText:", ns("Viewing Settings"))
-    let panel = make_view(c"NSView", Rect { x: 0.0, y: 0.0, w: 304.0, h: 229.0 })
-    let scaling = make_view(c"NSPopUpButton", Rect { x: 0.0, y: 195.0, w: 304.0, h: 30.0 })
+    let panel = make_view(c"NSView", Rect { x: 0.0, y: 0.0, w: 304.0, h: 289.0 })
+    let scaling = make_view(c"NSPopUpButton", Rect { x: 0.0, y: 255.0, w: 304.0, h: 30.0 })
     for title in ["Original — shrink to fit only", "Smart Fit — enlarge up to 2×", "Fill Window — fit without cropping"] {
         set(scaling, c"addItemWithTitle:", ns(title))
     }
     set(scaling, c"setAccessibilityLabel:", ns("Photo scaling"))
     set(scaling, c"selectItemAtIndex:", scaling_mode())
     set(panel, c"addSubview:", scaling)
+    let title = send(Native.cls(c"NSTextField"), c"labelWithString:", ns("After rotating a zoomed photo"))
+    let _ = Native.frame(title, Native.sel(c"setFrame:"), Rect { x: 1.0, y: 227.0, w: 300.0, h: 20.0 })
+    set(panel, c"addSubview:", title)
+    let rotation = make_view(c"NSPopUpButton", Rect { x: 0.0, y: 195.0, w: 304.0, h: 30.0 })
+    set(rotation, c"setAccessibilityLabel:", ns("After rotating a zoomed photo"))
+    set(rotation, c"addItemWithTitle:", ns("Restore previous zoom"))
+    set(rotation, c"addItemWithTitle:", ns("Fit after rotation"))
+    set(rotation, c"selectItemAtIndex:", flag(disabled("FitAfterRotation")))
+    set(panel, c"addSubview:", rotation)
     let keys = ["NoFade", "NoWrap", "NoVideo", "FastSlides", "NoTurn"]
     let labels = ["Crossfade photos and videos", "Loop through folder", "Include videos when browsing", "Faster slideshow (2 seconds)", "Animate photo rotation"]
     let boxes: Vec<u64> = []
@@ -36,11 +45,13 @@ priv fn settings() needs { Native } {
     set(alert, c"addButtonWithTitle:", ns("Cancel"))
     if get(alert, c"runModal") == 1000 {
         let defaults = get(Native.cls(c"NSUserDefaults"), c"standardUserDefaults")
+        let changed = scaling_mode() != get(scaling, c"indexOfSelectedItem")
         let _ = Native.two(defaults, Native.sel(c"setInteger:forKey:"), get(scaling, c"indexOfSelectedItem"), ns("PhotoScaling"))
+        let _ = Native.two(defaults, Native.sel(c"setBool:forKey:"), get(rotation, c"indexOfSelectedItem"), ns("FitAfterRotation"))
         for i in 0..5u64 {
             let _ = Native.two(defaults, Native.sel(c"setBool:forKey:"), flag((get(boxes[i], c"state") == 1) == (i == 3)), ns(keys[i]))
         }
-        zoom(5)
+        if changed { zoom(5) }
     }
 }
 
@@ -93,7 +104,7 @@ priv fn display(request: u64) needs { Native } {
     defer { let _ = get(txn, c"commit") }
     set(txn, c"setDisableActions:", 1)
     let turning = ref_for("turnBytes") != 0
-    let angle = remaining_turn() + Native.number(ref_for("turnAngle"), Native.sel(c"doubleValue"))
+    let turn = if turning { capture_turn(old) } else { no_turn() }
     cancel_turn()
     stop_fade()
     let movie = ref_for("visibleVideo")
@@ -107,10 +118,10 @@ priv fn display(request: u64) needs { Native } {
         let _ = Native.three(get(old, c"superview"), Native.sel(c"addSubview:positioned:relativeTo:"), next, 1, if movie != 0 { movie } else { old })
     }
     set(ref_for("image"), c"setImage:", image)
-    zoom(5)
+    if turning && image != 0 { restore_turn_view(turn, image) } else { zoom(5) }
     let _ = get(next, c"layoutSubtreeIfNeeded")
     reveal(next, false, !turning && image != 0 && (previous != 0 || movie != 0))
-    if turning && image != 0 { animate_turn(image, angle) }
+    if turning && image != 0 { animate_turn(image, turn) }
     if image == 0 { set(ref_for("win"), c"setSubtitle:", ns("Cannot open file")) }
 }
 
