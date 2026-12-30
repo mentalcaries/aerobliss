@@ -1,0 +1,133 @@
+namespace viewer
+
+// The host must link CoreFoundation and ImageIO and grant the symbols below.
+// All values represented as u64 are Core Foundation/ImageIO object pointers.
+pub extern service Rotation {
+    fn release(object: u64) = "CFRelease"
+    fn type_id(object: u64) -> u64 = "CFGetTypeID"
+    fn number_type_id() -> u64 = "CFNumberGetTypeID"
+    fn string(allocator: u64, text: std.ffi.CStr, encoding: u32) -> u64 = "CFStringCreateWithCString"
+    fn number_create(allocator: u64, kind: i64, mut value: i32) -> u64 = "CFNumberCreate"
+    fn number_read(number: u64, kind: i64, mut value: i64) -> bool = "CFNumberGetValue"
+    fn dict_new(allocator: u64, capacity: i64, keys: u64, values: u64) -> u64 = "CFDictionaryCreateMutable"
+    fn dict_get(dict: u64, key: u64) -> u64 = "CFDictionaryGetValue"
+    fn dict_set(dict: u64, key: u64, value: u64) = "CFDictionarySetValue"
+    fn dlsym(handle: u64, symbol: std.ffi.CStr) -> u64 = "dlsym"
+    fn memcpy(mut dest: u64, source: u64, count: u64) -> u64 = "memcpy"
+    fn data_new(allocator: u64, capacity: i64) -> u64 = "CFDataCreateMutable"
+    fn source(data: u64, options: u64) -> u64 = "CGImageSourceCreateWithData"
+    fn count(source: u64) -> u64 = "CGImageSourceGetCount"
+    fn image_type(source: u64) -> u64 = "CGImageSourceGetType"
+    fn properties(source: u64, index: u64, options: u64) -> u64 = "CGImageSourceCopyPropertiesAtIndex"
+    fn destination(data: u64, kind: u64, count: u64, options: u64) -> u64 = "CGImageDestinationCreateWithData"
+    fn copy_image(dest: u64, source: u64, options: u64, error: u64) -> bool = "CGImageDestinationCopyImageSource"
+}
+
+// Compose a visual quarter-turn after the image's existing EXIF transform.
+priv fn next_orientation(n: i64, clockwise: bool) -> i32 {
+    if clockwise {
+        match n { 1 => 6, 2 => 7, 3 => 8, 4 => 5, 5 => 2, 6 => 3, 7 => 4, 8 => 1, _ => 0 }
+    } else {
+        match n { 1 => 8, 2 => 5, 3 => 6, 4 => 7, 5 => 4, 6 => 1, 7 => 2, 8 => 3, _ => 0 }
+    }
+}
+
+// Read an integer image property. A missing property returns the supplied
+// default; a malformed number returns zero, which is invalid for our uses.
+priv fn property_number(properties: u64, name: std.ffi.CStr, default: i64) -> i64 needs { Rotation } {
+    let key = Rotation.string(0, name, 0x08000100)
+    if key == 0 { return 0 }
+    defer Rotation.release(key)
+    let value = Rotation.dict_get(properties, key)
+    if value == 0 { return default }
+    if Rotation.type_id(value) != Rotation.number_type_id() { return 0 }
+    let n: i64 = 0
+    if !Rotation.number_read(value, 4, mut n) { return 0 }
+    n
+}
+
+// input must be a live CFDataRef for the duration of the call. On success,
+// returns a retained CFMutableDataRef (as u64); the caller owns one CFRelease.
+// Returns 0 on failure, including unsupported or multi-image formats.
+// The source data is never mutated and no filesystem operations are performed.
+pub fn rotated_data(input: u64, clockwise: bool) -> u64 needs { Rotation } {
+    if input == 0 { return 0 }
+    let source = Rotation.source(input, 0)
+    if source == 0 { return 0 }
+    defer Rotation.release(source)
+    if Rotation.count(source) != 1 { return 0 }
+    let kind = Rotation.image_type(source)
+    if kind == 0 { return 0 }
+    let props = Rotation.properties(source, 0, 0)
+    if props == 0 { return 0 }
+    defer Rotation.release(props)
+    let orientation = property_number(props, c"Orientation", 1)
+    let width = property_number(props, c"PixelWidth", 0)
+    let height = property_number(props, c"PixelHeight", 0)
+    if width <= 0 || height <= 0 { return 0 }
+    let next = next_orientation(orientation, clockwise)
+    if next == 0 { return 0 }
+
+    // The options dictionary has null callbacks, so use the actual exported
+    // ImageIO key pointer (not a separately-created equal CFString).
+    let symbol = Rotation.dlsym(0xfffffffffffffffe, c"kCGImageDestinationOrientation")
+    if symbol == 0 { return 0 }
+    let key: u64 = 0
+    let _ = Rotation.memcpy(mut key, symbol, 8)
+    if key == 0 { return 0 }
+    let number = Rotation.number_create(0, 3, mut next)
+    if number == 0 { return 0 }
+    defer Rotation.release(number)
+    let options = Rotation.dict_new(0, 0, 0, 0)
+    if options == 0 { return 0 }
+    defer Rotation.release(options)
+    Rotation.dict_set(options, key, number)
+    let output = Rotation.data_new(0, 0)
+    if output == 0 { return 0 }
+    let destination = Rotation.destination(output, kind, 1, 0)
+    if destination == 0 {
+        Rotation.release(output)
+        return 0
+    }
+    // CopyImageSource writes the destination itself; Finalize must not follow.
+    let copied = Rotation.copy_image(destination, source, options, 0)
+    Rotation.release(destination)
+    if !copied {
+        Rotation.release(output)
+        return 0
+    }
+    let check_source = Rotation.source(output, 0)
+    if check_source == 0 {
+        Rotation.release(output)
+        return 0
+    }
+    let check_count = Rotation.count(check_source)
+    let check_props = if check_count == 1 { Rotation.properties(check_source, 0, 0) } else { 0 }
+    Rotation.release(check_source)
+    if check_props == 0 {
+        Rotation.release(output)
+        return 0
+    }
+    let valid = property_number(check_props, c"Orientation", 1) == next.to_i64()
+        && property_number(check_props, c"PixelWidth", 0) == width
+        && property_number(check_props, c"PixelHeight", 0) == height
+    Rotation.release(check_props)
+    if !valid {
+        Rotation.release(output)
+        return 0
+    }
+    output
+}
+
+test "orientation rotation inverses" {
+    let n: i64 = 1
+    while n <= 8 {
+        let cw = next_orientation(n, true)
+        assert next_orientation(cw.to_i64(), false).to_i64() == n
+        let ccw = next_orientation(n, false)
+        assert next_orientation(ccw.to_i64(), true).to_i64() == n
+        n = n + 1
+    }
+    assert next_orientation(0, true) == 0
+    assert next_orientation(9, false) == 0
+}

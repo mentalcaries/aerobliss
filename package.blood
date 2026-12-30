@@ -1,0 +1,10 @@
+Package {
+    name: "viewer"
+    version: "0.1.0"
+    toolchain: "0.0.26"
+    entry: "viewer.main"
+    ffi: Ffi {
+        symbols: ["*"]
+        macos: Link { frameworks: ["Cocoa", "QuartzCore", "ImageIO", "AVKit", "AVFoundation", "CoreGraphics", "CoreFoundation", "UniformTypeIdentifiers"] }
+    }
+}

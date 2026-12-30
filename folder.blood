@@ -1,0 +1,81 @@
+namespace viewer
+
+pub fn is_movie(path: str) -> bool {
+    let ext = extension(path)
+    ext == "mp4" || ext == "mov" || ext == "m4v"
+}
+
+pub fn supported(path: str) -> bool {
+    let ext = extension(path)
+    is_movie(path) || ext == "jpg" || ext == "jpeg" || ext == "png" ||
+        ext == "heic" || ext == "heif" || ext == "gif" || ext == "tif" ||
+        ext == "tiff" || ext == "bmp" || ext == "webp" || ext == "avif"
+}
+
+priv fn extension(path: str) -> str {
+    std.text.ascii_lower_str(std.path.extension_in(.Posix, path) ?? "")
+}
+
+pub fn folder_files(path: str) -> u64 needs { Native } {
+    let dir = get(ns(path), c"stringByDeletingLastPathComponent")
+    let manager = get(Native.cls(c"NSFileManager"), c"defaultManager")
+    let names = Native.two(
+        manager,
+        Native.sel(c"contentsOfDirectoryAtPath:error:"),
+        dir,
+        0
+    )
+    let files = Native.send(Native.cls(c"NSMutableArray"), Native.sel(c"array"))
+    if names == 0 { return files }
+    let count = Native.send(names, Native.sel(c"count"))
+    for i in 0..count {
+        let name = Native.one(names, Native.sel(c"objectAtIndex:"), i)
+        if send(name, c"hasPrefix:", ns(".")) == 0 {
+            let full = Native.one(dir, Native.sel(c"stringByAppendingPathComponent:"), name)
+            if supported(text_of(full)) {
+                let attrs = Native.two(
+                    manager,
+                    Native.sel(c"attributesOfItemAtPath:error:"),
+                    full,
+                    0
+                )
+                let kind = Native.one(attrs, Native.sel(c"objectForKey:"), ns("NSFileType"))
+                if text_of(kind) == "NSFileTypeRegular" {
+                    let _ = Native.one(files, Native.sel(c"addObject:"), full)
+                }
+            }
+        }
+    }
+    let _ = Native.one(files, Native.sel(c"sortUsingSelector:"), Native.sel(c"localizedStandardCompare:"))
+    files
+}
+
+test "supported image and movie extensions" {
+    provide { Native } {
+    assert supported("photo.jpg")
+    assert supported("photo.JPEG")
+    assert supported("photo.png")
+    assert supported("photo.heic")
+    assert supported("photo.heif")
+    assert supported("photo.gif")
+    assert supported("photo.tif")
+    assert supported("photo.tiff")
+    assert supported("photo.bmp")
+    assert supported("photo.webp")
+    assert supported("photo.avif")
+    assert supported("clip.mp4")
+    assert supported("clip.mov")
+    assert supported("clip.m4v")
+    assert !supported("clip.avi")
+    assert !supported("no-extension")
+    }
+}
+
+test "movie filter" {
+    provide { Native } {
+    assert is_movie("clip.mp4")
+    assert is_movie("clip.MOV")
+    assert is_movie("clip.m4v")
+    assert !is_movie("photo.jpg")
+    }
+}

@@ -1,0 +1,110 @@
+namespace viewer
+
+priv fn warning(message: str) needs { Native } {
+    let alert = get(get(Native.cls(c"NSAlert"), c"new"), c"autorelease")
+    set(alert, c"setMessageText:", ns(message))
+    let _ = get(alert, c"runModal")
+}
+
+priv fn read_data(path: u64) -> u64 needs { Native } {
+    send(Native.cls(c"NSData"), c"dataWithContentsOfFile:", path)
+}
+
+// Use a private staging directory on the destination volume. Preserve the
+// displaced original until the contents of both files have been checked.
+priv fn replace_photo(path: u64, input: u64, output: u64) -> bool needs { Native } {
+    let manager = get(Native.cls(c"NSFileManager"), c"defaultManager")
+    let url = send(Native.cls(c"NSURL"), c"fileURLWithPath:", path)
+    let dir = Native.temp_dir(manager, Native.sel(c"URLForDirectory:inDomain:appropriateForURL:create:error:"), 99, 1, url, 1, 0)
+    if dir == 0 { return false }
+    defer { let _ = Native.two(manager, Native.sel(c"removeItemAtURL:error:"), dir, 0) }
+    let item = send(dir, c"URLByAppendingPathComponent:", get(path, c"lastPathComponent"))
+    if Native.three(output, Native.sel(c"writeToURL:options:error:"), item, 2, 0) == 0 { return false }
+    let file = send(Native.cls(c"NSFileHandle"), c"fileHandleForWritingAtPath:", get(item, c"path"))
+    if file == 0 { return false }
+    let synced = send(file, c"synchronizeAndReturnError:", 0)
+    let _ = get(file, c"closeFile")
+    if synced == 0 || send(input, c"isEqualToData:", read_data(path)) == 0 { return false }
+    let name = ns(".photo-viewer-${text_of(get(get(Native.cls(c"NSUUID"), c"UUID"), c"UUIDString"))}.bak")
+    let backup = send(get(path, c"stringByDeletingLastPathComponent"), c"stringByAppendingPathComponent:", name)
+    if !Native.replace(manager, Native.sel(c"replaceItemAtURL:withItemAtURL:backupItemName:options:resultingItemURL:error:"), url, item, name, 2, 0, 0) { return false }
+    if send(input, c"isEqualToData:", read_data(backup)) != 0 && send(output, c"isEqualToData:", read_data(path)) != 0 {
+        let _ = Native.two(manager, Native.sel(c"removeItemAtPath:error:"), backup, 0)
+    } else {
+        warning("The file changed during saving. Check the original at ${text_of(backup)}.")
+        open_file(text_of(path))
+        return false
+    }
+    true
+}
+
+priv fn matches_preview(request: u64, path: u64, data: u64) -> bool needs { Native } {
+    request != 0 && data != 0 && send(lookup(request, "path"), c"isEqual:", path) != 0
+        && send(lookup(request, "bytes"), c"isEqualToData:", data) != 0
+}
+
+pub fn rotate_current(tag: u64) needs { Native, Rotation } {
+    let path = ref_for("path")
+    let preview = ref_for("displayed")
+    if path == 0 || preview == 0 || is_movie(text_of(path)) { return }
+    if lookup(preview, "bytes") == 0 { warning("Rotation is unavailable for this format."); return }
+    let manager = get(Native.cls(c"NSFileManager"), c"defaultManager")
+    let attrs = Native.two(manager, Native.sel(c"attributesOfItemAtPath:error:"), path, 0)
+    if text_of(lookup(attrs, "NSFileType")) != "NSFileTypeRegular" || send(manager, c"isWritableFileAtPath:", path) == 0 {
+        warning("This photo is not writable.")
+        return
+    }
+    let input = read_data(path)
+    if input == 0 { warning("Cannot read this photo."); return }
+    if !matches_preview(preview, path, input) {
+        warning("This photo has changed. It will be reloaded without rotating.")
+        open_file(text_of(path))
+        return
+    }
+    let output = ref_for("original")
+    if tag == 18 {
+        if output == 0 || send(ref_for("savedPath"), c"isEqual:", path) == 0 || send(input, c"isEqualToData:", ref_for("saved")) == 0 {
+            warning("No rotation to undo for this version of the photo.")
+            return
+        }
+    } else {
+        output = rotated_data(input, tag == 9)
+        if output == 0 { warning("This image cannot be rotated losslessly. The original is unchanged."); return }
+        let _ = get(output, c"autorelease")
+    }
+    if !replace_photo(path, input, output) { warning("Could not save the rotation."); return }
+    for key in ["trashed", "trashOriginal", "trashSnapshot", "trashParent"] { put(key, 0) }
+    put("original", if tag == 18 { 0 } else { input })
+    put("saved", if tag == 18 { 0 } else { output })
+    put("savedPath", path)
+    open_file(text_of(path))
+}
+
+test "atomic rotation preserves original for undo and rejects stale input" {
+    provide { Native, Rotation, std.sys.Host } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let name = temp.join("test ü.png")?
+        let path = ns(name)
+        let data = Native.two(get(Native.cls(c"NSData"), c"alloc"), Native.sel(c"initWithBase64EncodedString:options:"), ns("iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEElEQVR4nGNocEiAIwZkDgB2GgkBIhz/5AAAAABJRU5ErkJggg=="), 0)
+        defer { let _ = get(data, c"release") }
+        assert Native.two(data, Native.sel(c"writeToFile:atomically:"), path, 1) != 0
+        let output = rotated_data(data, true)
+        assert output != 0
+        defer Native.release(output)
+        let preview = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+        store(preview, "bytes", data)
+        store(preview, "path", path)
+        assert matches_preview(preview, path, data)
+        assert !matches_preview(0, path, data)
+        assert !matches_preview(preview, ns("/different.png"), data)
+        assert replace_photo(path, data, output)
+        assert !matches_preview(preview, path, read_data(path))
+        assert send(output, c"isEqualToData:", read_data(path)) != 0
+        assert !replace_photo(path, data, output)
+        assert replace_photo(path, output, data)
+        assert send(data, c"isEqualToData:", read_data(path)) != 0
+    }
+}

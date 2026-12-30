@@ -1,0 +1,200 @@
+namespace viewer
+
+pub extern service DefaultsRuntime {
+    @c_symbol("pv_defaults_select") fn select_ptr() -> std.ffi.CFn<u64>
+    @c_symbol("pv_defaults_result") fn result_ptr() -> std.ffi.CFn<u64>
+    @c_symbol("pv_defaults_completion") fn completion_ptr() -> std.ffi.CFn<u64>
+    fn symbol(handle: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+    fn data(cls: u64, sel: u64, @ptr words: [u64], length: u64) -> u64 = "objc_msgSend"
+    fn copy_block(block: u64) -> u64 = "_Block_copy"
+    fn release_block(block: u64) = "_Block_release"
+}
+
+priv fn workspace() -> u64 needs { Native } {
+    get(Native.cls(c"NSWorkspace"), c"sharedWorkspace")
+}
+
+priv fn handler_url(kind: u64) -> u64 needs { Native } {
+    send(workspace(), c"URLForApplicationToOpenContentType:", kind)
+}
+
+priv fn viewer_url() -> u64 needs { Native } {
+    get(get(Native.cls(c"NSBundle"), c"mainBundle"), c"bundleURL")
+}
+
+priv fn default_notice(title: str, info: str) needs { Native } {
+    let alert = get(get(Native.cls(c"NSAlert"), c"new"), c"autorelease")
+    set(alert, c"setMessageText:", ns(title))
+    set(alert, c"setInformativeText:", ns(info))
+    let _ = get(alert, c"runModal")
+}
+
+// Capture-free Darwin global block. Its descriptor and literal are immutable.
+priv fn completion_data(descriptor: u64) -> u64 needs { Native, DefaultsRuntime } {
+    let isa = DefaultsRuntime.symbol(std.u64.MAX - 1, c"_NSConcreteGlobalBlock")
+    if isa == 0 { return 0 }
+    // isa, BLOCK_IS_GLOBAL | reserved, invoke, descriptor (64-bit Darwin).
+    let words = [isa, 268435456, DefaultsRuntime.completion_ptr().raw(), get(descriptor, c"bytes")]
+    DefaultsRuntime.data(Native.cls(c"NSData"), Native.sel(c"dataWithBytes:length:"), words, 32)
+}
+
+priv fn block_descriptor() -> u64 needs { Native, DefaultsRuntime } {
+    DefaultsRuntime.data(Native.cls(c"NSData"), Native.sel(c"dataWithBytes:length:"), [0, 32], 16)
+}
+
+test "default app completion survives a Darwin block copy without requesting changes" {
+    provide { Native, DefaultsRuntime } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        let block = get(completion_data(block_descriptor()), c"bytes")
+        assert block != 0
+        let copied = DefaultsRuntime.copy_block(block)
+        assert copied == block
+        DefaultsRuntime.release_block(copied)
+        let _ = get(pool, c"drain")
+    }
+}
+
+priv fn install_defaults() -> bool needs { Native, DefaultsRuntime } {
+    if ref_for("defaultsBlock") != 0 { return true }
+    let descriptor = block_descriptor()
+    let block = completion_data(descriptor)
+    if block == 0 { return false }
+    let cls = Native.subclass(Native.cls(c"NSObject"), c"PVDefaultApps", 0)
+    if cls == 0 { return false }
+    assert Native.method(cls, Native.sel(c"selectImages:"), DefaultsRuntime.select_ptr().raw(), c"v@:@")
+    assert Native.method(cls, Native.sel(c"defaultResult:"), DefaultsRuntime.result_ptr().raw(), c"v@:@")
+    Native.register(cls)
+    put("defaultsTarget", get(get(cls, c"new"), c"autorelease"))
+    // Global block copies share the original pointer for the process lifetime.
+    put("defaultsDescriptor", descriptor)
+    put("defaultsBlock", block)
+    true
+}
+
+@c_fn("pv_defaults_completion")
+pub fn defaults_completion(_block: u64, error: u64) needs { Native } {
+    // NSWorkspace may call back on a background queue. Only the main thread
+    // touches the queue of types, the results and AppKit controls.
+    let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+    let receiver = get(get(Native.cls(c"PVDefaultApps"), c"new"), c"autorelease")
+    let _ = Native.three(receiver, Native.sel(c"performSelectorOnMainThread:withObject:waitUntilDone:"), Native.sel(c"defaultResult:"), error, 0)
+    let _ = get(pool, c"drain")
+}
+
+priv fn apply_next() needs { Native } {
+    let queue = ref_for("defaultsQueue")
+    let row = get(queue, c"firstObject")
+    if row == 0 {
+        let report = text_of(send(ref_for("defaultsResults"), c"componentsJoinedByString:", ns("\n")))
+        put("defaultsQueue", 0)
+        put("defaultsResults", 0)
+        default_notice("Default image apps", report)
+        return
+    }
+    let block = get(ref_for("defaultsBlock"), c"bytes")
+    let _ = Native.three(workspace(), Native.sel(c"setDefaultApplicationAtURL:toOpenContentType:completionHandler:"), viewer_url(), lookup(row, "type"), block)
+}
+
+@c_fn("pv_defaults_result")
+pub fn defaults_result(_target: u64, _cmd: u64, error: u64) needs { Native } {
+    let queue = ref_for("defaultsQueue")
+    let row = get(queue, c"firstObject")
+    if row == 0 { return }
+    let name = text_of(lookup(row, "name"))
+    let status = if error != 0 {
+        text_of(get(error, c"localizedDescription"))
+    } else if send(handler_url(lookup(row, "type")), c"isEqual:", viewer_url()) != 0 {
+        "Photo Viewer"
+    } else {
+        "Change could not be verified"
+    }
+    set(ref_for("defaultsResults"), c"addObject:", ns("$name: $status"))
+    set(queue, c"removeObjectAtIndex:", 0)
+    apply_next()
+}
+
+@c_fn("pv_defaults_select")
+pub fn defaults_select(_target: u64, _cmd: u64, button: u64) needs { Native } {
+    let rows = ref_for("defaultsRows")
+    for i in 0..get(rows, c"count") {
+        let box = lookup(send(rows, c"objectAtIndex:", i), "box")
+        if get(box, c"isEnabled") != 0 { set(box, c"setState:", get(button, c"tag")) }
+    }
+}
+
+priv fn add_format(view: u64, rows: u64, y: f64, name: str, identifier: str) needs { Native } {
+    let kind = send(Native.cls(c"UTType"), c"typeWithIdentifier:", ns(identifier))
+    let url = if kind == 0 { 0 } else { handler_url(kind) }
+    let current = if kind == 0 { "Unavailable" } else if url == 0 { "No default" } else {
+        text_of(get(get(url, c"lastPathComponent"), c"stringByDeletingPathExtension"))
+    }
+    let box = Native.three(Native.cls(c"NSButton"), Native.sel(c"checkboxWithTitle:target:action:"), ns(name), 0, 0)
+    let _ = Native.frame(box, Native.sel(c"setFrame:"), Rect { x: 0.0, y, w: 146.0, h: 24.0 })
+    if kind == 0 || send(url, c"isEqual:", viewer_url()) != 0 {
+        set(box, c"setEnabled:", 0)
+        if kind != 0 { set(box, c"setState:", 1) }
+    }
+    set(view, c"addSubview:", box)
+    let label = send(Native.cls(c"NSTextField"), c"labelWithString:", ns(current))
+    let _ = Native.frame(label, Native.sel(c"setFrame:"), Rect { x: 150.0, y, w: 200.0, h: 21.0 })
+    set(label, c"setToolTip:", get(url, c"path"))
+    set(view, c"addSubview:", label)
+    let row = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+    store(row, "name", ns(name))
+    store(row, "type", kind)
+    store(row, "box", box)
+    set(rows, c"addObject:", row)
+}
+
+pub fn default_settings() needs { Native, DefaultsRuntime } {
+    if ref_for("defaultsQueue") != 0 {
+        let name = text_of(lookup(get(ref_for("defaultsQueue"), c"firstObject"), "name"))
+        default_notice("Updating default image apps", "Waiting for macOS to finish $name.")
+        return
+    }
+    if !install_defaults() || text_of(get(viewer_url(), c"pathExtension")) != "app" {
+        default_notice("Default apps unavailable", "Open Photo Viewer from its application bundle.")
+        return
+    }
+    let alert = get(get(Native.cls(c"NSAlert"), c"new"), c"autorelease")
+    set(alert, c"setMessageText:", ns("Open images with Photo Viewer"))
+    set(alert, c"setInformativeText:", ns("Choose formats to change. The current app appears beside each format. macOS may ask for confirmation for each change."))
+    let view = make_view(c"NSView", Rect { x: 0.0, y: 0.0, w: 350.0, h: 288.0 })
+    let rows = get(Native.cls(c"NSMutableArray"), c"array")
+    put("defaultsRows", rows)
+    add_format(view, rows, 262.0, "JPG / JPEG", "public.jpeg")
+    add_format(view, rows, 234.0, "PNG", "public.png")
+    add_format(view, rows, 206.0, "HEIC", "public.heic")
+    add_format(view, rows, 178.0, "HEIF", "public.heif")
+    add_format(view, rows, 150.0, "GIF", "com.compuserve.gif")
+    add_format(view, rows, 122.0, "TIF / TIFF", "public.tiff")
+    add_format(view, rows, 94.0, "BMP", "com.microsoft.bmp")
+    add_format(view, rows, 66.0, "WebP", "org.webmproject.webp")
+    add_format(view, rows, 38.0, "AVIF", "public.avif")
+    for tag in 0..2 {
+        let title = if tag == 1 { "Select All" } else { "Clear Selection" }
+        let button = Native.three(Native.cls(c"NSButton"), Native.sel(c"buttonWithTitle:target:action:"), ns(title), ref_for("defaultsTarget"), Native.sel(c"selectImages:"))
+        set(button, c"setTag:", tag)
+        let x = if tag == 1 { 0.0 } else { 140.0 }
+        let _ = Native.frame(button, Native.sel(c"setFrame:"), Rect { x, y: 0.0, w: 130.0, h: 32.0 })
+        set(view, c"addSubview:", button)
+    }
+    set(alert, c"setAccessoryView:", view)
+    set(alert, c"addButtonWithTitle:", ns("Apply"))
+    set(alert, c"addButtonWithTitle:", ns("Cancel"))
+    let response = get(alert, c"runModal")
+    put("defaultsRows", 0)
+    if response != 1000 { return }
+    let queue = get(Native.cls(c"NSMutableArray"), c"array")
+    for i in 0..get(rows, c"count") {
+        let row = send(rows, c"objectAtIndex:", i)
+        let box = lookup(row, "box")
+        if get(box, c"isEnabled") != 0 && get(box, c"state") == 1 {
+            set(queue, c"addObject:", row)
+        }
+    }
+    if get(queue, c"count") == 0 { return }
+    put("defaultsQueue", queue)
+    put("defaultsResults", get(Native.cls(c"NSMutableArray"), c"array"))
+    apply_next()
+}

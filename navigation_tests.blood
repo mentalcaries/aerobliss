@@ -1,0 +1,109 @@
+namespace viewer
+
+priv extern service Events {
+    fn key(o: u64, s: u64, kind: u64, move location: Size, flags: u64, time: f64, window: u64, ctx: u64, chars: u64, plain: u64, repeated: bool, code: u16) -> u64 = "objc_msgSend"
+}
+
+test "folder sorts numeric names and ignores hidden files and directories" {
+    provide { Native, std.sys.Host } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        for name in ["image10.jpeg", "image2.png", "note.txt", ".preview.jpg", "image3.mp4"] {
+            std.sys.write_text(temp.join(name)?, "")?
+        }
+        std.sys.Fs.make_dir_all(temp.join("dir.png")?)?
+        let files = folder_files(temp.join("image2.png")?)
+        assert get(files, c"count") == 3
+        assert text_of(send(files, c"objectAtIndex:", 0)).ends_with("image2.png")
+        assert text_of(send(files, c"objectAtIndex:", 1)).ends_with("image3.mp4")
+        assert text_of(send(files, c"objectAtIndex:", 2)).ends_with("image10.jpeg")
+    }
+}
+
+test "AppKit right arrow reaches the viewer and updates selection" {
+    provide { Native, Events, ZoomRuntime } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let _ = app()
+        let content = make_view(c"NSView", Rect { x: 0.0, y: 0.0, w: 960.0, h: 660.0 })
+        let target = controller()
+        put("target", target)
+        setup_controls(0, content, target)
+        let strip = send(get(content, c"subviews"), c"objectAtIndex:", 0)
+        let controls = get(strip, c"subviews")
+        let tags: Vec<u64> = []
+        for i in 0..get(controls, c"count") {
+            let control = send(controls, c"objectAtIndex:", i)
+            if send(control, c"isKindOfClass:", Native.cls(c"NSButton")) == 0 { continue }
+            assert get(control, c"image") != 0
+            tags.push(get(control, c"tag"))
+        }
+        assert tags == [20, 21, 1, 10, 2, 8, 9, 22]
+        // Verify the shortcut while there is no current file to move.
+        let delete = ns("\u{7f}")
+        let deletion = Events.key(Native.cls(c"NSEvent"), Native.sel(c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"), 10, Size { w: 0.0, h: 0.0 }, 1048576, 0.0, 0, 0, delete, delete, false, 51)
+        assert send(get(app(), c"mainMenu"), c"performKeyEquivalent:", deletion) != 0
+        let files = Native.two(Native.cls(c"NSMutableArray"), Native.sel(c"arrayWithCapacity:"), 2, 0)
+        set(files, c"addObject:", ns("/a.jpg"))
+        set(files, c"addObject:", ns("/b.jpg"))
+        put("files", files)
+        put("path", ns("/a.jpg"))
+        let right = ns("\u{f703}")
+        let event = Events.key(Native.cls(c"NSEvent"), Native.sel(c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"), 10, Size { w: 0.0, h: 0.0 }, 10485760, 0.0, 0, 0, right, right, false, 124)
+        assert send(get(app(), c"mainMenu"), c"performKeyEquivalent:", event) != 0
+        assert text_of(ref_for("path")) == "/b.jpg"
+        // A second selection of the same path must invalidate the older load.
+        let old = ref_for("pending")
+        assert old != 0
+        schedule("load", ref_for("path"))
+        let current = ref_for("pending")
+        assert old != current
+        put("displayed", old)
+        set(target, c"viewerDone:", old)
+        assert ref_for("pending") == current
+        set(target, c"viewerDone:", current)
+        assert ref_for("displayed") == 0
+        assert ref_for("pending") == 0
+
+        canvas(content, target)
+        let landscape = get(get(Native.cls(c"NSImage"), c"alloc"), c"init")
+        let portrait = get(get(Native.cls(c"NSImage"), c"alloc"), c"init")
+        defer { let _ = get(landscape, c"release"); let _ = get(portrait, c"release") }
+        Native.set_size(landscape, Native.sel(c"setSize:"), Size { w: 1800.0, h: 600.0 })
+        Native.set_size(portrait, Native.sel(c"setSize:"), Size { w: 400.0, h: 1200.0 })
+        let wide = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+        let tall = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+        store(wide, "image", landscape)
+        store(tall, "image", portrait)
+        display(wide)
+        assert ref_for("fadeTimer") == 0
+        let first = ref_for("scroll")
+        let scale = Native.number(first, Native.sel(c"magnification"))
+        put("lastFrame", 0)
+        display(tall)
+        assert ref_for("scroll") != first
+        assert ref_for("spare") == first
+        assert Native.number(first, Native.sel(c"magnification")) == scale
+        assert get(ref_for("image"), c"image") == portrait
+        if !disabled("NoFade") && get(get(Native.cls(c"NSWorkspace"), c"sharedWorkspace"), c"accessibilityDisplayShouldReduceMotion") == 0 {
+            assert ref_for("fadeTimer") != 0
+            assert send(get(ref_for("scroll"), c"layer"), c"animationForKey:", ns("photoFade")) != 0
+            assert !interrupt_edit(1)
+            assert interrupt_edit(22)
+            assert ref_for("fadeTimer") == 0
+            assert get(first, c"isHidden") != 0
+            assert get(ref_for("image"), c"image") == portrait
+        }
+        assert !interrupt_edit(22)
+        for _i in 0..10 {
+            display(wide)
+            display(tall)
+        }
+        assert ref_for("fadeTimer") == 0
+        assert get(ref_for("spare"), c"isHidden") != 0
+        assert get(ref_for("image"), c"image") == portrait
+        empty_view()
+    }
+}

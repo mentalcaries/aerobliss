@@ -1,0 +1,90 @@
+namespace viewer
+
+@repr(C) @derive(Copy)
+pub struct Rect { x: f64, y: f64, w: f64, h: f64 }
+
+pub extern service Native {
+    fn symbol_config(o: u64, s: u64, size: f64, weight: f64) -> u64 = "objc_msgSend"
+    fn replace(o: u64, s: u64, original: u64, replacement: u64, backup: u64, options: u64, result: u64, error: u64) -> bool = "objc_msgSend"
+    fn temp_dir(o: u64, s: u64, dir: u64, domain: u64, url: u64, create: u64, error: u64) -> u64 = "objc_msgSend"
+    fn double_box(o: u64, s: u64, value: f64) -> u64 = "objc_msgSend"
+    fn source(data: u64, options: u64) -> u64 = "CGImageSourceCreateWithData"
+    fn thumbnail(source: u64, index: u64, options: u64) -> u64 = "CGImageSourceCreateThumbnailAtIndex"
+    fn release(obj: u64) = "CFRelease"
+    fn init_image(o: u64, s: u64, image: u64, move size: Size) -> u64 = "objc_msgSend"
+    fn associate(o: u64, key: u64, value: u64, policy: u64) = "objc_setAssociatedObject"
+    fn associated(o: u64, key: u64) -> u64 = "objc_getAssociatedObject"
+    fn subclass(parent: u64, name: std.ffi.CStr, size: u64) -> u64 = "objc_allocateClassPair"
+    fn register(cls: u64) = "objc_registerClassPair"
+    fn method(cls: u64, s: u64, imp: u64, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("pv_action") fn action_ptr() -> std.ffi.CFn<u64>
+    @c_symbol("pv_task") fn task_ptr() -> std.ffi.CFn<u64>
+    @c_symbol("pv_done") fn done_ptr() -> std.ffi.CFn<u64>
+    fn real(o: u64, s: u64, v: f64) = "objc_msgSend"
+    fn number(o: u64, s: u64) -> f64 = "objc_msgSend"
+    fn size(o: u64, s: u64) -> Size = "objc_msgSend"
+    fn bounds(o: u64, s: u64) -> Rect = "objc_msgSend"
+    fn set_size(o: u64, s: u64, move size: Size) = "objc_msgSend"
+    fn timer(o: u64, s: u64, delay: f64, target: u64, action: u64, info: u64, repeats: u64) -> u64 = "objc_msgSend"
+    fn now() -> f64 = "CACurrentMediaTime"
+    fn cls(name: std.ffi.CStr) -> u64 = "objc_getClass"
+    fn sel(name: std.ffi.CStr) -> u64 = "sel_registerName"
+    fn send(o: u64, s: u64) -> u64 = "objc_msgSend"
+    fn one(o: u64, s: u64, a: u64) -> u64 = "objc_msgSend"
+    fn two(o: u64, s: u64, a: u64, b: u64) -> u64 = "objc_msgSend"
+    fn three(o: u64, s: u64, a: u64, b: u64, c: u64) -> u64 = "objc_msgSend"
+    fn frame(o: u64, s: u64, move r: Rect) -> u64 = "objc_msgSend"
+    fn window(o: u64, s: u64, move r: Rect, style: u64, backing: u64, delay: u64) -> u64 = "objc_msgSend"
+    fn string(o: u64, s: u64, c: std.ffi.CStr) -> u64 = "objc_msgSend"
+    fn utf(o: u64, s: u64) -> std.ffi.CStr = "objc_msgSend"
+}
+
+@repr(C) @derive(Copy)
+pub struct Size { w: f64, h: f64 }
+
+pub fn put(key: str, obj: u64) needs { Native } {
+    provide { std.mem.Arena } {
+        let k = std.ffi.CStr.from_str("pv_$key") ?? c"pv_invalid"
+        Native.associate(app(), Native.sel(k), obj, 1)
+    }
+}
+
+pub fn ref_for(key: str) -> u64 needs { Native } {
+    provide { std.mem.Arena } {
+        let k = std.ffi.CStr.from_str("pv_$key") ?? c"pv_invalid"
+        Native.associated(app(), Native.sel(k))
+    }
+}
+
+pub fn set(o: u64, s: std.ffi.CStr, value: u64) needs { Native } {
+    let _ = send(o, s, value)
+}
+
+pub fn make_view(class_name: std.ffi.CStr, r: Rect) -> u64 needs { Native } {
+    let obj = Native.frame(get(Native.cls(class_name), c"alloc"), Native.sel(c"initWithFrame:"), r)
+    get(obj, c"autorelease")
+}
+
+pub fn get(o: u64, s: std.ffi.CStr) -> u64 needs { Native } {
+    Native.send(o, Native.sel(s))
+}
+
+pub fn send(o: u64, s: std.ffi.CStr, a: u64) -> u64 needs { Native } {
+    Native.one(o, Native.sel(s), a)
+}
+
+pub fn ns(text: str) -> u64 needs { Native } {
+    provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(text) ?? c""
+        Native.string(Native.cls(c"NSString"), Native.sel(c"stringWithUTF8String:"), c)
+    }
+}
+
+pub fn text_of(o: u64) -> str needs { Native } {
+    if o == 0 { return "" }
+    Native.utf(o, Native.sel(c"UTF8String")).to_str() ?? ""
+}
+
+pub fn app() -> u64 needs { Native } {
+    get(Native.cls(c"NSApplication"), c"sharedApplication")
+}

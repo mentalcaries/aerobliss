@@ -1,0 +1,77 @@
+namespace viewer
+
+pub fn open_file(path: str) needs { Native } {
+    put("incoming", ns(path))
+    set(ref_for("target"), c"viewerAction:", 0)
+}
+
+pub fn boxed(n: u64) -> u64 needs { Native } {
+    send(Native.cls(c"NSNumber"), c"numberWithUnsignedLongLong:", n)
+}
+
+pub fn store(dict: u64, key: str, value: u64) needs { Native } {
+    if value != 0 {
+        let _ = Native.two(dict, Native.sel(c"setObject:forKey:"), value, ns(key))
+    }
+}
+
+pub fn lookup(dict: u64, key: str) -> u64 needs { Native } {
+    send(dict, c"objectForKey:", ns(key))
+}
+
+priv fn decode(path: u64, request: u64) -> u64 needs { Native } {
+    let image = get(Native.cls(c"NSImage"), c"alloc")
+    if text_of(get(get(path, c"pathExtension"), c"lowercaseString")) == "gif" {
+        store(request, "snapshot", trash_snapshot(path))
+        return get(send(image, c"initWithContentsOfFile:", path), c"autorelease")
+    }
+    // Keep the exact encoded bytes with the preview for safe editing, even
+    // when another application replaces a file already in the cache.
+    let data = send(Native.cls(c"NSData"), c"dataWithContentsOfFile:", path)
+    let source = if data == 0 { 0 } else { Native.source(data, 0) }
+    if source == 0 {
+        let _ = get(image, c"release")
+        return 0
+    }
+    defer Native.release(source)
+    store(request, "bytes", data)
+    let opts = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+    let yes = send(Native.cls(c"NSNumber"), c"numberWithBool:", 1)
+    store(opts, "kCGImageSourceCreateThumbnailFromImageAlways", yes)
+    store(opts, "kCGImageSourceCreateThumbnailWithTransform", yes)
+    store(opts, "kCGImageSourceShouldCacheImmediately", yes)
+    store(opts, "kCGImageSourceThumbnailMaxPixelSize", boxed(3840))
+    let cg = Native.thumbnail(source, 0, opts)
+    if cg == 0 {
+        let _ = get(image, c"release")
+        return 0
+    }
+    defer Native.release(cg)
+    let result = Native.init_image(image, Native.sel(c"initWithCGImage:size:"), cg, Size { w: 0.0, h: 0.0 })
+    get(result, c"autorelease")
+}
+
+// Each operation owns its request; only the main thread reads viewer state.
+pub fn schedule(queue: str, path: u64) needs { Native } {
+    let req = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+    store(req, "path", path)
+    store(req, "kind", ns(queue))
+    store(req, "session", ref_for("session"))
+    if queue == "load" { put("pending", req) }
+    let op = Native.three(get(Native.cls(c"NSInvocationOperation"), c"alloc"), Native.sel(c"initWithTarget:selector:object:"), ref_for("target"), Native.sel(c"viewerTask:"), req)
+    set(ref_for(queue), c"addOperation:", op)
+    let _ = get(op, c"release")
+}
+
+@c_fn("pv_task")
+pub fn work(target: u64, _cmd: u64, req: u64) needs { Native } {
+    let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+    let path = lookup(req, "path")
+    if text_of(lookup(req, "kind")) == "scan" {
+        store(req, "files", folder_files(text_of(path)))
+    } else {
+        store(req, "image", decode(path, req))
+    }
+    let _ = Native.three(target, Native.sel(c"performSelectorOnMainThread:withObject:waitUntilDone:"), Native.sel(c"viewerDone:"), req, 0)
+    let _ = get(pool, c"drain")
+}

@@ -1,0 +1,40 @@
+namespace viewer
+
+pub extern service DelegateRuntime {
+    fn add_close_method(cls: u64, sel: u64, imp: (u64, u64, u64) -> bool, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_open_method(cls: u64, sel: u64, imp: (u64, u64, u64, u64) -> (), types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn is_file_url(url: u64, sel: u64) -> bool = "objc_msgSend"
+}
+
+@c_fn("pv_close")
+pub fn terminate_on_close(_delegate: u64, _cmd: u64, _app: u64) -> bool needs { Native } { true }
+
+@c_fn("viewer_open_urls")
+pub fn delegate_open_urls(_self: u64, _cmd: u64, _app: u64, urls: u64) needs { Native, DelegateRuntime } {
+    let count = get(urls, c"count")
+    for i in 0..count {
+        let url = send(urls, c"objectAtIndex:", i)
+        if !DelegateRuntime.is_file_url(url, Native.sel(c"isFileURL")) { continue }
+        // Extracting a path drops the host and could point at an unrelated local file.
+        let host = text_of(get(url, c"host"))
+        if !host.is_empty() && text_of(get(ns(host), c"lowercaseString")) != "localhost" { continue }
+        let file = text_of(get(url, c"path"))
+        if !file.is_empty() { open_file(file) }
+    }
+}
+
+pub fn install_delegate() needs { Native, DelegateRuntime } {
+    let cls = Native.subclass(Native.cls(c"NSObject"), c"BloodPhotoViewerDelegate", 0)
+    if cls == 0 { return }
+    let sel = Native.sel(c"application:openURLs:")
+    let added = DelegateRuntime.add_open_method(cls, sel, delegate_open_urls, c"v@:@@")
+    assert added
+    assert DelegateRuntime.add_close_method(cls, Native.sel(c"applicationShouldTerminateAfterLastWindowClosed:"), terminate_on_close, c"B@:@")
+    Native.register(cls)
+
+    // NSApplication holds its delegate weakly, so retain it alongside the app.
+    let delegate = get(cls, c"new")
+    put("delegate", delegate)
+    set(app(), c"setDelegate:", delegate)
+    let _ = get(delegate, c"release")
+}

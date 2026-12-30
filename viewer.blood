@@ -1,0 +1,293 @@
+namespace viewer
+
+priv fn disabled(key: str) -> bool needs { Native } {
+    send(get(Native.cls(c"NSUserDefaults"), c"standardUserDefaults"), c"boolForKey:", ns(key)) != 0
+}
+
+priv fn flag(b: bool) -> u64 { if b { 1 } else { 0 } }
+
+priv fn settings() needs { Native } {
+    let alert = get(get(Native.cls(c"NSAlert"), c"new"), c"autorelease")
+    set(alert, c"setMessageText:", ns("Viewing Settings"))
+    let panel = make_view(c"NSView", Rect { x: 0.0, y: 0.0, w: 290.0, h: 182.0 })
+    let keys = ["NoFade", "NoWrap", "NoVideo", "FastSlides", "NoEnlarge"]
+    let labels = ["Crossfade between photos", "Loop through folder", "Include videos when browsing", "Faster slideshow (2 seconds)", "Enlarge small photos to fit"]
+    let boxes: Vec<u64> = []
+    for i in 0..5u64 {
+        let box = Native.three(Native.cls(c"NSButton"), Native.sel(c"checkboxWithTitle:target:action:"), ns(labels[i]), 0, 0)
+        let _ = Native.frame(box, Native.sel(c"setFrame:"), Rect { x: 0.0, y: 158.0 - i.to_f64() * 27.0, w: 290.0, h: 24.0 })
+        set(box, c"setState:", flag(disabled(keys[i]) == (i == 3)))
+        set(panel, c"addSubview:", box)
+        boxes.push(box)
+    }
+    let choose = Native.three(Native.cls(c"NSButton"), Native.sel(c"buttonWithTitle:target:action:"), ns("Set as Default Photo Viewer…"), ref_for("target"), Native.sel(c"viewerAction:"))
+    set(choose, c"setTag:", 23)
+    let _ = Native.frame(choose, Native.sel(c"setFrame:"), Rect { x: 0.0, y: 2.0, w: 250.0, h: 32.0 })
+    set(panel, c"addSubview:", choose)
+    set(alert, c"setAccessoryView:", panel)
+    set(alert, c"addButtonWithTitle:", ns("Done"))
+    set(alert, c"addButtonWithTitle:", ns("Cancel"))
+    if get(alert, c"runModal") == 1000 {
+        let defaults = get(Native.cls(c"NSUserDefaults"), c"standardUserDefaults")
+        for i in 0..5u64 {
+            let _ = Native.two(defaults, Native.sel(c"setBool:forKey:"), flag((get(boxes[i], c"state") == 1) == (i == 3)), ns(keys[i]))
+        }
+        zoom(5)
+    }
+}
+
+priv fn release_spare() needs { Native } {
+    let spare = ref_for("spare")
+    set(spare, c"setHidden:", 1)
+    set(get(spare, c"documentView"), c"setImage:", 0)
+    let _ = get(ref_for("fadeTimer"), c"invalidate")
+    put("fadeTimer", 0)
+}
+
+priv fn stop_fade() needs { Native } {
+    set(get(ref_for("scroll"), c"layer"), c"removeAnimationForKey:", ns("photoFade"))
+    release_spare()
+}
+
+// A newly selected photo may still be transparent. Finish revealing it and
+// require another action rather than editing a file the user hasn't seen.
+priv fn interrupt_edit(tag: u64) -> bool needs { Native } {
+    if ref_for("fadeTimer") == 0 { return false }
+    if tag != 8 && tag != 9 && tag != 18 && tag != 22 { return false }
+    slide(true)
+    stop_fade()
+    true
+}
+
+priv fn display(request: u64) needs { Native } {
+    let image = lookup(request, "image")
+    put("displayed", if image != 0 { request } else { 0 })
+    let old = ref_for("scroll")
+    let next = ref_for("spare")
+    let previous = get(ref_for("image"), c"image")
+    if image != 0 && previous == image { return }
+    let txn = Native.cls(c"CATransaction")
+    let _ = get(txn, c"begin")
+    defer { let _ = get(txn, c"commit") }
+    set(txn, c"setDisableActions:", 1)
+    let now = Native.now()
+    let interval = now - Native.number(ref_for("lastFrame"), Native.sel(c"doubleValue"))
+    put("lastFrame", Native.double_box(Native.cls(c"NSNumber"), Native.sel(c"numberWithDouble:"), now))
+    stop_fade()
+    let fade = image != 0 && previous != 0 && next != 0 && interval >= 0.15 &&
+        !disabled("NoFade") && get(get(Native.cls(c"NSWorkspace"), c"sharedWorkspace"), c"accessibilityDisplayShouldReduceMotion") == 0
+    // The outgoing clip view keeps its own size, scroll origin and magnification.
+    // Only change the incoming document, then composite its entire viewport.
+    if next != 0 {
+        put("spare", old)
+        put("scroll", next)
+        put("image", get(next, c"documentView"))
+        set(next, c"setHidden:", 0)
+        let _ = Native.three(get(old, c"superview"), Native.sel(c"addSubview:positioned:relativeTo:"), next, 1, old)
+    }
+    set(ref_for("image"), c"setImage:", image)
+    zoom(5)
+    let _ = get(next, c"layoutSubtreeIfNeeded")
+    if fade {
+        let animation = send(Native.cls(c"CABasicAnimation"), c"animationWithKeyPath:", ns("opacity"))
+        set(animation, c"setFromValue:", boxed(0))
+        set(animation, c"setToValue:", boxed(1))
+        Native.real(animation, Native.sel(c"setDuration:"), 0.15)
+        set(animation, c"setTimingFunction:", send(Native.cls(c"CAMediaTimingFunction"), c"functionWithName:", ns("easeOut")))
+        let _ = Native.two(get(next, c"layer"), Native.sel(c"addAnimation:forKey:"), animation, ns("photoFade"))
+        put("fadeTimer", Native.timer(Native.cls(c"NSTimer"), Native.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), 0.18, ref_for("target"), Native.sel(c"viewerAction:"), 0, 0))
+    } else { release_spare() }
+    if image == 0 { set(ref_for("win"), c"setSubtitle:", ns("Cannot open file")) }
+}
+
+priv fn position() -> u64 needs { Native } {
+    send(ref_for("files"), c"indexOfObject:", ref_for("path"))
+}
+
+priv fn neighbors() needs { Native } {
+    let files = ref_for("files")
+    let count = get(files, c"count")
+    let i = position()
+    if i >= count { return }
+    set(ref_for("win"), c"setSubtitle:", ns("${i + 1} / $count"))
+    let _ = get(ref_for("prefetch"), c"cancelAllOperations")
+    if count < 2 { return }
+    for idx in [(i + 1) % count, (i + count - 1) % count] {
+        let p = send(files, c"objectAtIndex:", idx)
+        if !is_movie(text_of(p)) && send(ref_for("cache"), c"objectForKey:", p) == 0 { schedule("prefetch", p) }
+        if count == 2 { break }
+    }
+}
+
+@c_fn("pv_done")
+pub fn complete(_target: u64, _cmd: u64, req: u64) needs { Native } {
+    if lookup(req, "session") != ref_for("session") { return }
+    let path = lookup(req, "path")
+    let kind = text_of(lookup(req, "kind"))
+    if kind == "load" {
+        if req != ref_for("pending") { return }
+        put("pending", 0)
+    }
+    if kind == "scan" {
+        put("files", lookup(req, "files"))
+        neighbors()
+        return
+    }
+    let image = lookup(req, "image")
+    if image != 0 {
+        let size = Native.size(image, Native.sel(c"size"))
+        let scale = Native.number(ref_for("win"), Native.sel(c"backingScaleFactor"))
+        Native.set_size(image, Native.sel(c"setSize:"), Size { w: size.w / scale, h: size.h / scale })
+        let cost = (size.w * size.h * 4.0).to_u64() + get(lookup(req, "bytes"), c"length")
+        let _ = Native.three(ref_for("cache"), Native.sel(c"setObject:forKey:cost:"), req, path, cost)
+    }
+    if kind == "load" && send(path, c"isEqual:", ref_for("path")) != 0 { display(req) }
+}
+
+priv fn show(path: u64) needs { Native, Video } {
+    let win = ref_for("win")
+    let movie = is_movie(text_of(path))
+    let video = ref_for("video")
+    if video != 0 {
+        video_stop(video)
+        set(video, c"setPlayer:", 0)
+        set(video, c"setHidden:", 1)
+    }
+    let _ = get(ref_for("load"), c"cancelAllOperations")
+    put("pending", 0)
+    put("displayed", 0)
+    put("path", path)
+    put("videoSnapshot", if movie { trash_snapshot(path) } else { 0 })
+    set(win, c"setTitle:", get(path, c"lastPathComponent"))
+    set(ref_for("prompt"), c"setHidden:", 1)
+    set(ref_for("scroll"), c"setHidden:", flag(movie))
+    if movie {
+        stop_fade()
+        if video == 0 {
+            let r = Native.bounds(get(win, c"contentView"), Native.sel(c"bounds"))
+            video = video_view(0.0, 54.0, r.w, r.h - 54.0)
+            put("video", video)
+            set(video, c"setAutoresizingMask:", 18)
+            set(get(win, c"contentView"), c"addSubview:", video)
+        }
+        set(ref_for("image"), c"setImage:", 0)
+        zoom(5)
+        set(video, c"setHidden:", 0)
+        video_open(video, text_of(path))
+    } else {
+        let cached = send(ref_for("cache"), c"objectForKey:", path)
+        if cached != 0 { display(cached) } else { schedule("load", path) }
+    }
+    neighbors()
+}
+
+priv fn start(path: u64) needs { Native, Video } {
+    if path == 0 { return }
+    put("session", get(get(Native.cls(c"NSObject"), c"new"), c"autorelease"))
+    put("files", 0)
+    let _ = get(ref_for("scan"), c"cancelAllOperations")
+    let _ = get(ref_for("cache"), c"removeAllObjects")
+    set(ref_for("win"), c"setSubtitle:", ns(""))
+    show(path)
+    schedule("scan", path)
+    set(ref_for("win"), c"makeKeyAndOrderFront:", 0)
+}
+
+priv fn slide(stop: bool) needs { Native } {
+    let timer = ref_for("timer")
+    if timer != 0 { let _ = get(timer, c"invalidate") }
+    let play = !stop && timer == 0 && ref_for("path") != 0
+    put("timer", 0)
+    if play {
+        let seconds = if disabled("FastSlides") { 2.0 } else { 5.0 }
+        put("timer", Native.timer(Native.cls(c"NSTimer"), Native.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), seconds, ref_for("target"), Native.sel(c"viewerAction:"), 0, 1))
+    }
+    let icon = if play { "pause.fill" } else { "play.fill" }
+    set(ref_for("slideButton"), c"setImage:", Native.two(Native.cls(c"NSImage"), Native.sel(c"imageWithSystemSymbolName:accessibilityDescription:"), ns(icon), ns("Slideshow")))
+}
+
+pub fn empty_view() needs { Native } {
+    stop_fade()
+    for queue in ["scan", "load", "prefetch"] {
+        let _ = get(ref_for(queue), c"cancelAllOperations")
+    }
+    for key in ["session", "pending", "displayed", "files", "path", "incoming"] {
+        put(key, 0)
+    }
+    let _ = get(ref_for("cache"), c"removeAllObjects")
+    set(ref_for("image"), c"setImage:", 0)
+    zoom(5)
+    set(ref_for("video"), c"setPlayer:", 0)
+    set(ref_for("video"), c"setHidden:", 1)
+    set(ref_for("prompt"), c"setHidden:", 0)
+    set(ref_for("win"), c"setTitle:", ns("Photo Viewer"))
+    set(ref_for("win"), c"setSubtitle:", ns(""))
+}
+
+priv fn advance(tag: u64, auto: bool) needs { Native, Video } {
+    let files = ref_for("files")
+    let count = get(files, c"count")
+    let i = position()
+    if i >= count { return }
+    let back = tag == 1 || tag == 15
+    let skip = auto || disabled("NoVideo")
+    for step in 0..count {
+        if step == 0 && tag == 14 { i = 0 }
+        else if step == 0 && tag == 15 { i = count - 1 }
+        else {
+            if disabled("NoWrap") && ((back && i == 0) || (!back && i + 1 == count)) {
+                if auto { slide(true) }
+                return
+            }
+            i = if back { (i + count - 1) % count } else { (i + 1) % count }
+        }
+        let path = send(files, c"objectAtIndex:", i)
+        if skip && is_movie(text_of(path)) { continue }
+        show(path)
+        return
+    }
+}
+
+@c_fn("pv_action")
+pub fn action(_target: u64, _cmd: u64, sender: u64) needs { Native, Video, Rotation, Trash, ZoomRuntime, DefaultsRuntime } {
+    if sender == 0 { start(ref_for("incoming")); return }
+    if sender == ref_for("fadeTimer") { release_spare(); return }
+    if sender == ref_for("timer") { advance(2, true); return }
+    let tag = get(sender, c"tag")
+    if interrupt_edit(tag) { return }
+    let win = ref_for("win")
+    match tag {
+        1 | 2 | 14 | 15 => advance(tag, false)
+        3 | 4 | 5 | 6 => zoom(tag)
+        7 => set(win, c"toggleFullScreen:", 0)
+        8 | 9 => { slide(true); rotate_current(tag) }
+        18 => {
+            slide(true)
+            if ref_for("trashOriginal") != 0 { restore_trash() } else { rotate_current(tag) }
+        }
+        20 => zoom_popup(sender)
+        21 => zoom(if ref_for("zoomMode") == 0 { 6 } else { 5 })
+        23 => default_settings()
+        22 => {
+            slide(true)
+            video_stop(ref_for("video"))
+            trash_current()
+        }
+        10 => slide(false)
+        11 => {
+            let panel = get(Native.cls(c"NSOpenPanel"), c"openPanel")
+            if get(panel, c"runModal") == 1 { start(get(get(panel, c"URL"), c"path")) }
+        }
+        12 => { slide(true); settings() }
+        13 => {
+            if is_movie(text_of(ref_for("path"))) { video_toggle(ref_for("video")) }
+            else { slide(false) }
+        }
+        16 | 17 => set(app(), c"terminate:", 0)
+        19 => {
+            slide(true)
+            if get(win, c"styleMask") & 16384 != 0 { set(win, c"toggleFullScreen:", 0) }
+        }
+        _ => {}
+    }
+}

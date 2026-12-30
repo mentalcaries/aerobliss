@@ -1,0 +1,300 @@
+namespace viewer
+
+pub extern service Trash {
+    fn move_item(manager: u64, selector: u64, url: u64, mut destination: u64, error: u64) -> bool = "objc_msgSend"
+    fn directory(path: std.ffi.CStr, flags: i32) -> i32 = "open"
+    fn close(fd: i32) -> i32 = "close"
+    fn stat(fd: i32, @ptr mut words: [u64]) -> i32 = "fstat"
+    fn stat_at(fd: i32, name: std.ffi.CStr, @ptr mut words: [u64], flags: i32) -> i32 = "fstatat"
+    fn rename_at(from: i32, source: std.ffi.CStr, to: i32, destination: std.ffi.CStr, flags: u32) -> i32 = "renameatx_np"
+}
+
+// Pin the original directory until undo expires. An open descriptor also
+// prevents inode reuse if the original directory is removed.
+priv fn parent_handle(path: u64) -> u64 needs { Native, Trash } {
+    let parent = get(path, c"stringByDeletingLastPathComponent")
+    if parent == 0 { return 0 }
+    // Darwin O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+    let fd = Trash.directory(Native.utf(parent, Native.sel(c"fileSystemRepresentation")), 0x01100100)
+    if fd < 0 { return 0 }
+    let handle = Native.two(get(Native.cls(c"NSFileHandle"), c"alloc"), Native.sel(c"initWithFileDescriptor:closeOnDealloc:"), fd.to_u64(), 1)
+    if handle == 0 { let _ = Trash.close(fd); return 0 }
+    get(handle, c"autorelease")
+}
+
+priv fn same_parent(handle: u64, path: u64) -> bool needs { Native, Trash } {
+    let current = parent_handle(path)
+    if current == 0 || handle == 0 { return false }
+    let a = Vec.filled<u64>(32, 0)
+    let b = Vec.filled<u64>(32, 0)
+    // Darwin arm64 struct stat: dev_t at 0, ino_t at 8.
+    Trash.stat(get(handle, c"fileDescriptor").to_i32(), mut a) == 0 &&
+        Trash.stat(get(current, c"fileDescriptor").to_i32(), mut b) == 0 &&
+        (a[0] & 0xffffffff) == (b[0] & 0xffffffff) && a[1] == b[1]
+}
+
+priv fn trash_warning(message: str) needs { Native } {
+    let alert = get(get(Native.cls(c"NSAlert"), c"new"), c"autorelease")
+    set(alert, c"setMessageText:", ns(message))
+    let _ = get(alert, c"runModal")
+}
+
+// Capture before opening streaming media; never read an entire movie into memory.
+pub fn trash_snapshot(path: u64) -> u64 needs { Native } {
+    if path == 0 { return 0 }
+    let manager = get(Native.cls(c"NSFileManager"), c"defaultManager")
+    let attrs = Native.two(manager, Native.sel(c"attributesOfItemAtPath:error:"), path, 0)
+    if text_of(lookup(attrs, "NSFileType")) != "NSFileTypeRegular" { return 0 }
+    let snapshot = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+    for key in ["NSFileSystemNumber", "NSFileSystemFileNumber", "NSFileSize", "NSFileModificationDate", "NSFileCreationDate"] {
+        let value = lookup(attrs, key)
+        if value == 0 { return 0 }
+        store(snapshot, key, value)
+    }
+    snapshot
+}
+
+priv fn preview_matches_disk(preview: u64, path: u64, snapshot: u64) -> bool needs { Native } {
+    if snapshot == 0 || send(lookup(preview, "path"), c"isEqual:", path) == 0 { return false }
+    let data = lookup(preview, "bytes")
+    if data == 0 { return send(snapshot, c"isEqual:", lookup(preview, "snapshot")) != 0 }
+    let disk = send(Native.cls(c"NSData"), c"dataWithContentsOfFile:", path)
+    disk != 0 && send(data, c"isEqualToData:", disk) != 0
+}
+
+// Scan after moving so new files and missing neighbors are handled as well.
+priv fn after_trash(files: u64, path: u64) -> u64 needs { Native } {
+    let previous: u64 = 0
+    for i in 0..get(files, c"count") {
+        let candidate = send(files, c"objectAtIndex:", i)
+        if send(candidate, c"isEqual:", path) != 0 { continue }
+        if send(candidate, c"localizedStandardCompare:", path) == 1 { return candidate }
+        previous = candidate
+    }
+    previous
+}
+
+pub fn trash_current() needs { Native, Trash } {
+    let path = ref_for("path")
+    if path == 0 || ref_for("pending") != 0 || !supported(text_of(path)) { return }
+    let directory = parent_handle(path)
+    if directory == 0 { trash_warning("Cannot verify the original folder."); return }
+    let snapshot = trash_snapshot(path)
+    let matches = false
+    if is_movie(text_of(path)) {
+        let item = get(get(ref_for("video"), c"player"), c"currentItem")
+        if get(item, c"status") != 1 { return }
+        let url = get(get(item, c"asset"), c"URL")
+        matches = send(get(url, c"path"), c"isEqual:", path) != 0 &&
+            send(snapshot, c"isEqual:", ref_for("videoSnapshot")) != 0
+    } else {
+        let preview = ref_for("displayed")
+        if preview == 0 { return }
+        matches = preview_matches_disk(preview, path, snapshot)
+    }
+    if !matches || !same_parent(directory, path) || send(snapshot, c"isEqual:", trash_snapshot(path)) == 0 {
+        trash_warning("The displayed file could not be verified. Reopen it before moving it to the Trash.")
+        return
+    }
+    let manager = get(Native.cls(c"NSFileManager"), c"defaultManager")
+    let url = send(Native.cls(c"NSURL"), c"fileURLWithPath:", path)
+    let result: u64 = 0
+    if !Trash.move_item(manager, Native.sel(c"trashItemAtURL:resultingItemURL:error:"), url, mut result, 0) {
+        trash_warning("Could not move this file to the Trash.")
+        return
+    }
+    // NSFileManager's success is authoritative. A GUI process can move a file
+    // into Trash without being allowed to enumerate or open that directory.
+    // Keep the original identity and check the returned item only on Undo.
+    remember_trash(path, get(result, c"path"), snapshot, directory)
+    let next = after_trash(folder_files(text_of(path)), path)
+    if next == 0 { empty_view() } else { open_file(text_of(next)) }
+}
+
+priv fn remember_trash(path: u64, source: u64, snapshot: u64, directory: u64) needs { Native } {
+    for key in ["original", "saved", "savedPath"] { put(key, 0) }
+    put("trashOriginal", path)
+    put("trashParent", if source == 0 { 0 } else { directory })
+    put("trashSnapshot", if source == 0 { 0 } else { snapshot })
+    put("trashed", source)
+}
+
+priv fn exclusive_move(source: u64, destination: u64, snapshot: u64) -> bool needs { Native, Trash } {
+    move_into(source, destination, snapshot, parent_handle(destination))
+}
+
+priv fn move_into(source: u64, destination: u64, snapshot: u64, directory: u64) -> bool needs { Native, Trash } {
+    if !same_parent(directory, destination) || send(snapshot, c"isEqual:", trash_snapshot(source)) == 0 { return false }
+    // RENAME_EXCL checks for collisions atomically, including dangling symlinks.
+    Trash.rename_at(-2, Native.utf(source, Native.sel(c"fileSystemRepresentation")),
+        get(directory, c"fileDescriptor").to_i32(),
+        Native.utf(get(destination, c"lastPathComponent"), Native.sel(c"fileSystemRepresentation")), 4) == 0
+}
+
+// Verification is read-only. An unexpected file may belong to a different
+// owner, so never try to undo a mismatch by moving it a second time.
+priv fn check_move(to: u64, expected: u64, directory: u64) -> bool needs { Native, Trash } {
+    if !same_parent(directory, to) { return false }
+    let stat = Vec.filled<u64>(32, 0)
+    let name = Native.utf(get(to, c"lastPathComponent"), Native.sel(c"fileSystemRepresentation"))
+    if Trash.stat_at(get(directory, c"fileDescriptor").to_i32(), name, mut stat, 32) != 0 { return false }
+    stat[1] == get(lookup(expected, "NSFileSystemFileNumber"), c"unsignedLongLongValue") &&
+        send(expected, c"isEqual:", trash_snapshot(to)) != 0
+}
+
+pub fn restore_trash() needs { Native, Trash } {
+    let source = ref_for("trashed")
+    if source == 0 {
+        trash_warning("To restore this item, open Trash in Finder and choose Put Back.")
+        return
+    }
+    let path = ref_for("trashOriginal")
+    let snapshot = ref_for("trashSnapshot")
+    if !move_into(source, path, snapshot, ref_for("trashParent")) {
+        trash_warning("Cannot safely restore this file here. Check the original folder for a name conflict, or open Trash in Finder and choose Put Back.")
+        return
+    }
+    let verified = check_move(path, snapshot, ref_for("trashParent"))
+    let restored = text_of(path)
+    put("trashed", 0)
+    put("trashOriginal", 0)
+    put("trashParent", 0)
+    put("trashSnapshot", 0)
+    if verified { open_file(restored) }
+    else { trash_warning("The file was restored but could not be verified. Check $restored in Finder.") }
+}
+
+test "successful Trash move replaces stale undo even without access to Trash" {
+    provide { Native } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let snapshot = get(Native.cls(c"NSDictionary"), c"dictionary")
+        let a = ns("/photos/a.jpg")
+        let b = ns("/photos/b.jpg")
+        let result = ns("/inaccessible/a.jpg")
+        remember_trash(a, result, snapshot, 0)
+        assert ref_for("trashOriginal") == a
+        assert ref_for("trashed") == result
+        assert ref_for("trashSnapshot") == snapshot
+        remember_trash(b, 0, snapshot, 0)
+        assert ref_for("trashOriginal") == b
+        assert ref_for("trashed") == 0
+        assert ref_for("trashSnapshot") == 0
+        put("trashOriginal", 0)
+    }
+}
+
+test "undo refuses a substituted directory or symlink" {
+    provide { Native, Trash, std.sys.Host } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let source = ns(temp.join("trashed.jpg")?)
+        std.sys.write_text(text_of(source), "private")?
+        let snapshot = trash_snapshot(source)
+        let parent = ns(temp.join("photos")?)
+        let moved = ns(temp.join("renamed")?)
+        let other = ns(temp.join("other")?)
+        std.sys.Fs.make_dir_all(text_of(parent))?
+        std.sys.Fs.make_dir_all(text_of(other))?
+        let destination = send(parent, c"stringByAppendingPathComponent:", ns("private.jpg"))
+        let handle = parent_handle(destination)
+        assert same_parent(handle, destination)
+        let fm = get(Native.cls(c"NSFileManager"), c"defaultManager")
+        assert Native.three(fm, Native.sel(c"moveItemAtPath:toPath:error:"), parent, moved, 0) != 0
+        assert Native.three(fm, Native.sel(c"createSymbolicLinkAtPath:withDestinationPath:error:"), parent, other, 0) != 0
+        assert !move_into(source, destination, snapshot, handle)
+        assert Native.two(fm, Native.sel(c"removeItemAtPath:error:"), parent, 0) != 0
+        std.sys.Fs.make_dir_all(text_of(parent))?
+        assert !move_into(source, destination, snapshot, handle)
+        assert std.sys.Fs.read_text(text_of(source))? == "private"
+        // Replace the parent *after* a successful restore and before verification.
+        let second = parent_handle(destination)
+        assert move_into(source, destination, snapshot, second)
+        let final = ns(temp.join("final")?)
+        assert Native.three(fm, Native.sel(c"moveItemAtPath:toPath:error:"), parent, final, 0) != 0
+        std.sys.Fs.make_dir_all(text_of(parent))?
+        std.sys.write_text(text_of(destination), "unrelated")?
+        assert !check_move(destination, snapshot, second)
+        assert std.sys.Fs.read_text(text_of(destination))? == "unrelated"
+        assert !std.sys.Fs.exists(text_of(source))?
+    }
+}
+
+test "trash checks preview path and content against disk" {
+    provide { Native, std.sys.Host } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let name = temp.join("photo.png")?
+        let path = ns(name)
+        std.sys.write_text(name, "first")?
+        let preview = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+        store(preview, "path", path)
+        assert !preview_matches_disk(preview, path, trash_snapshot(path))
+        store(preview, "bytes", send(Native.cls(c"NSData"), c"dataWithContentsOfFile:", path))
+        assert preview_matches_disk(preview, path, trash_snapshot(path))
+        assert after_trash(folder_files(name), path) == 0
+        std.sys.write_text(name, "other")?
+        assert !preview_matches_disk(preview, path, trash_snapshot(path))
+    }
+}
+
+test "trash undo rejects collisions and changed files, then restores exclusively" {
+    provide { Native, Trash, std.sys.Host } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let a = temp.join("2 ü.mov")?
+        let b = temp.join("10.jpg")?
+        std.sys.write_text(a, "movie")?
+        std.sys.write_text(b, "photo")?
+        let source = ns(a)
+        let destination = ns(b)
+        let snapshot = trash_snapshot(source)
+        assert snapshot != 0
+        let files = folder_files(a)
+        assert text_of(after_trash(files, source)) == b
+        assert text_of(after_trash(files, destination)) == a
+        assert !exclusive_move(source, destination, snapshot)
+        assert std.sys.Fs.read_text(b)? == "photo"
+        let target = ns(temp.join("restored.mov")?)
+        std.sys.write_text(a, "different movie")?
+        assert !exclusive_move(source, target, snapshot)
+        let current = trash_snapshot(source)
+        assert exclusive_move(source, target, current)
+        assert check_move(target, current, parent_handle(target))
+        assert std.sys.Fs.read_text(text_of(target))? == "different movie"
+        assert !std.sys.Fs.exists(a)?
+    }
+}
+
+test "trash and undo leave unexpected occupants untouched" {
+    provide { Native, Trash, std.sys.Host } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let original = ns(temp.join("original.jpg")?)
+        let trash = ns(temp.join("trash.jpg")?)
+        for undo in [false, true] {
+            let from = if undo { trash } else { original }
+            let to = if undo { original } else { trash }
+            std.sys.write_text(text_of(from), "expected")?
+            let expected = trash_snapshot(from)
+            std.sys.write_text(text_of(from), "racing replacement")?
+            let replacement = trash_snapshot(from)
+            assert exclusive_move(from, to, replacement)
+            assert !check_move(to, expected, parent_handle(to))
+            assert !std.sys.Fs.exists(text_of(from))?
+            std.sys.write_text(text_of(from), "new occupant")?
+            assert !check_move(to, expected, parent_handle(to))
+            assert std.sys.Fs.read_text(text_of(from))? == "new occupant"
+            assert std.sys.Fs.read_text(text_of(to))? == "racing replacement"
+            assert exclusive_move(from, ns(temp.join(if undo { "second" } else { "first" })?), trash_snapshot(from))
+        }
+    }
+}

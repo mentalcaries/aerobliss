@@ -1,0 +1,76 @@
+namespace viewer
+
+priv fn controller() -> u64 needs { Native } {
+    let cls = Native.subclass(Native.cls(c"NSObject"), c"PVController", 0)
+    assert Native.method(cls, Native.sel(c"viewerAction:"), Native.action_ptr().raw(), c"v@:@")
+    assert Native.method(cls, Native.sel(c"viewerTask:"), Native.task_ptr().raw(), c"v@:@")
+    assert Native.method(cls, Native.sel(c"viewerDone:"), Native.done_ptr().raw(), c"v@:@")
+    Native.register(cls)
+    get(cls, c"new")
+}
+
+priv fn photo_surface(content: u64, target: u64) -> u64 needs { Native, ZoomRuntime } {
+    let scroll = make_view(c"NSScrollView", Rect { x: 0.0, y: 54.0, w: 960.0, h: 606.0 })
+    set(scroll, c"setWantsLayer:", 1)
+    set(scroll, c"setAutoresizingMask:", 18)
+    set(scroll, c"setAllowsMagnification:", 1)
+    Native.real(scroll, Native.sel(c"setMaxMagnification:"), 64.0)
+    let image = make_view(c"NSImageView", Rect { x: 0.0, y: 0.0, w: 960.0, h: 606.0 })
+    set(image, c"setWantsLayer:", 1)
+    set(image, c"setAnimates:", 1)
+    set(content, c"addSubview:", scroll)
+    configure_zoom(scroll, image, target)
+    // Include the letterbox area in the dissolve, even for transparent images.
+    set(scroll, c"setBackgroundColor:", get(Native.cls(c"NSColor"), c"windowBackgroundColor"))
+    set(scroll, c"setDrawsBackground:", 1)
+    scroll
+}
+
+priv fn canvas(content: u64, target: u64) needs { Native, ZoomRuntime } {
+    let spare = photo_surface(content, target)
+    set(spare, c"setHidden:", 1)
+    put("spare", spare)
+    let scroll = photo_surface(content, target)
+    put("scroll", scroll)
+    put("image", get(scroll, c"documentView"))
+    let prompt = Native.three(Native.cls(c"NSButton"), Native.sel(c"buttonWithTitle:target:action:"), ns("Open Photo or Video…"), target, Native.sel(c"viewerAction:"))
+    set(prompt, c"setTag:", 11)
+    let _ = Native.frame(prompt, Native.sel(c"setFrame:"), Rect { x: 370.0, y: 340.0, w: 220.0, h: 34.0 })
+    set(prompt, c"setAutoresizingMask:", 45)
+    set(content, c"addSubview:", prompt)
+    put("prompt", prompt)
+}
+
+pub fn main() {
+    provide { Native, DelegateRuntime, ZoomRuntime, std.sys.Host } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        let application = app()
+        let _ = send(application, c"setActivationPolicy:", 0)
+        let win = Native.window(get(Native.cls(c"NSWindow"), c"alloc"), Native.sel(c"initWithContentRect:styleMask:backing:defer:"), Rect { x: 0.0, y: 0.0, w: 960.0, h: 660.0 }, 15, 2, 0)
+        let _ = send(win, c"setTitle:", ns("Photo Viewer"))
+        Native.set_size(win, Native.sel(c"setContentMinSize:"), Size { w: 408.0, h: 300.0 })
+        set(win, c"setReleasedWhenClosed:", 0)
+        put("win", win)
+        let target = controller()
+        put("target", target)
+        for key in ["scan", "load", "prefetch"] {
+            let queue = get(Native.cls(c"NSOperationQueue"), c"new")
+            set(queue, c"setMaxConcurrentOperationCount:", 1)
+            put(key, queue)
+        }
+        let cache = get(Native.cls(c"NSCache"), c"new")
+        set(cache, c"setCountLimit:", 4)
+        set(cache, c"setTotalCostLimit:", 268435456)
+        put("cache", cache)
+        let content = get(win, c"contentView")
+        canvas(content, target)
+        setup_controls(win, content, target)
+        install_delegate()
+        let _ = get(win, c"center")
+        let _ = send(win, c"makeKeyAndOrderFront:", 0)
+        let args = std.os.args()
+        if args.len() > 0 && args[0].starts_with("/") { open_file(args[0]) }
+        let _ = get(application, c"run")
+        let _ = get(pool, c"drain")
+    }
+}

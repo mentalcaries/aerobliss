@@ -1,0 +1,99 @@
+namespace viewer
+
+priv fn menu_item(menu: u64, title: str, key: str, mask: u64, tag: u64, target: u64) needs { Native } {
+    let item = Native.three(get(Native.cls(c"NSMenuItem"), c"alloc"), Native.sel(c"initWithTitle:action:keyEquivalent:"), ns(title), Native.sel(c"viewerAction:"), ns(key))
+    let _ = send(item, c"setTarget:", target)
+    let _ = send(item, c"setTag:", tag)
+    let _ = send(item, c"setKeyEquivalentModifierMask:", mask)
+    let _ = send(menu, c"addItem:", item)
+}
+
+priv fn submenu(bar: u64, title: str) -> u64 needs { Native } {
+    let root = get(Native.cls(c"NSMenuItem"), c"new")
+    let menu = Native.one(get(Native.cls(c"NSMenu"), c"alloc"), Native.sel(c"initWithTitle:"), ns(title))
+    let _ = send(root, c"setTitle:", ns(title))
+    let _ = send(bar, c"addItem:", root)
+    let _ = send(root, c"setSubmenu:", menu)
+    menu
+}
+
+priv fn button(parent: u64, symbol: str, tip: str, center: f64, tag: u64, target: u64) -> u64 needs { Native } {
+    let size = if tag == 10 { 40.0 } else { 34.0 }
+    let b = make_view(c"NSButton", Rect { x: center - size / 2.0, y: (40.0 - size) / 2.0, w: size, h: size })
+    let image = Native.two(Native.cls(c"NSImage"), Native.sel(c"imageWithSystemSymbolName:accessibilityDescription:"), ns(symbol), ns(tip))
+    let _ = send(b, c"setImage:", image)
+    set(b, c"setTitle:", ns(""))
+    set(b, c"setImagePosition:", 1)
+    set(b, c"setFocusRingType:", 1)
+    let _ = send(b, c"setBezelStyle:", 1)
+    let _ = send(b, c"setBordered:", 0)
+    let _ = send(b, c"setToolTip:", ns(tip))
+    let _ = send(b, c"setTarget:", target)
+    let _ = send(b, c"setAction:", Native.sel(c"viewerAction:"))
+    let _ = send(b, c"setTag:", tag)
+    let points = if tag == 10 { 15.0 } else if tag == 1 || tag == 2 { 13.0 } else { 15.0 }
+    set(b, c"setSymbolConfiguration:", Native.symbol_config(Native.cls(c"NSImageSymbolConfiguration"), Native.sel(c"configurationWithPointSize:weight:"), points, 0.12))
+    if tag == 10 {
+        set(b, c"setWantsLayer:", 1)
+        let layer = get(b, c"layer")
+        Native.real(layer, Native.sel(c"setCornerRadius:"), 20.0)
+        set(layer, c"setBackgroundColor:", get(get(Native.cls(c"NSColor"), c"systemBlueColor"), c"CGColor"))
+        set(b, c"setContentTintColor:", get(Native.cls(c"NSColor"), c"whiteColor"))
+    }
+    let _ = send(parent, c"addSubview:", b)
+    b
+}
+
+pub fn setup_controls(win: u64, content: u64, target: u64) needs { Native } {
+    let strip = make_view(c"NSVisualEffectView", Rect { x: 294.0, y: 7.0, w: 372.0, h: 40.0 })
+    set(strip, c"setMaterial:", 6)
+    set(strip, c"setBlendingMode:", 1)
+    set(strip, c"setWantsLayer:", 1)
+    set(strip, c"setState:", 1)
+    Native.real(get(strip, c"layer"), Native.sel(c"setCornerRadius:"), 20.0)
+    set(get(strip, c"layer"), c"setMasksToBounds:", 1)
+    set(strip, c"setAutoresizingMask:", 5)
+    let _ = send(content, c"addSubview:", strip)
+
+    set(win, c"setSubtitle:", ns(""))
+    for x in [102.0f64, 321.0] {
+        let line = make_view(c"NSBox", Rect { x, y: 11.0, w: 1.0, h: 18.0 })
+        set(line, c"setBoxType:", 2)
+        set(strip, c"addSubview:", line)
+    }
+    let _ = button(strip, "magnifyingglass", "Zoom", 31.0, 20, target)
+    let _ = button(strip, "arrow.up.left.and.arrow.down.right", "Fit / Actual Size", 75.0, 21, target)
+    let _ = button(strip, "backward.end.fill", "Previous", 143.0, 1, target)
+    put("slideButton", button(strip, "play.fill", "Play or pause slideshow", 186.0, 10, target))
+    let _ = button(strip, "forward.end.fill", "Next", 229.0, 2, target)
+    let _ = button(strip, "rotate.left", "Rotate left and save", 265.0, 8, target)
+    let _ = button(strip, "rotate.right", "Rotate right and save", 301.0, 9, target)
+    let _ = button(strip, "trash", "Move to Trash (⌘ Delete)", 343.0, 22, target)
+
+    let bar = get(Native.cls(c"NSMenu"), c"new")
+    let application = submenu(bar, "Photo Viewer")
+    menu_item(application, "Settings…", ",", 1048576, 12, target)
+    menu_item(application, "Quit Photo Viewer", "q", 1048576, 16, target)
+    let file = submenu(bar, "File")
+    menu_item(file, "Open…", "o", 1048576, 11, target)
+    menu_item(file, "Move to Trash", "\u{7f}", 1048576, 22, target)
+    menu_item(file, "Close", "w", 1048576, 17, target)
+    let edit = submenu(bar, "Edit")
+    menu_item(edit, "Undo", "z", 1048576, 18, target)
+    let view = submenu(bar, "View")
+    menu_item(view, "Previous", "\u{f702}", 0, 1, target)
+    menu_item(view, "Next", "\u{f703}", 0, 2, target)
+    menu_item(view, "First", "\u{f700}", 0, 14, target)
+    menu_item(view, "Last", "\u{f701}", 0, 15, target)
+    menu_item(view, "Zoom Out", "-", 1048576, 3, target)
+    menu_item(view, "Zoom In", "+", 1048576, 4, target)
+    menu_item(view, "Fit", "0", 1048576, 5, target)
+    menu_item(view, "Actual Size", "1", 1048576, 6, target)
+    menu_item(view, "Rotate Left", "r", 1048576 | 131072, 8, target)
+    menu_item(view, "Rotate Right", "r", 1048576, 9, target)
+    menu_item(view, "Slideshow", "", 0, 10, target)
+    menu_item(view, "Play / Pause", " ", 0, 13, target)
+    menu_item(view, "Full Screen", "f", 1179648, 7, target)
+    menu_item(view, "Escape", "\u{1b}", 0, 19, target)
+    let _ = send(app(), c"setMainMenu:", bar)
+}
