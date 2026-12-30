@@ -18,7 +18,7 @@ priv fn submenu(bar: u64, title: str) -> u64 needs { Native } {
 }
 
 priv fn button(parent: u64, symbol: str, tip: str, center: f64, tag: u64, target: u64) -> u64 needs { Native } {
-    let size = if tag == 10 { 40.0 } else { 34.0 }
+    let size = if tag == 13 { 40.0 } else { 34.0 }
     let b = make_view(c"NSButton", Rect { x: center - size / 2.0, y: (40.0 - size) / 2.0, w: size, h: size })
     let image = Native.two(Native.cls(c"NSImage"), Native.sel(c"imageWithSystemSymbolName:accessibilityDescription:"), ns(symbol), ns(tip))
     let _ = send(b, c"setImage:", image)
@@ -31,9 +31,9 @@ priv fn button(parent: u64, symbol: str, tip: str, center: f64, tag: u64, target
     let _ = send(b, c"setTarget:", target)
     let _ = send(b, c"setAction:", Native.sel(c"viewerAction:"))
     let _ = send(b, c"setTag:", tag)
-    let points = if tag == 10 { 15.0 } else if tag == 1 || tag == 2 { 13.0 } else { 15.0 }
+    let points = if tag == 1 || tag == 2 { 13.0 } else { 15.0 }
     set(b, c"setSymbolConfiguration:", Native.symbol_config(Native.cls(c"NSImageSymbolConfiguration"), Native.sel(c"configurationWithPointSize:weight:"), points, 0.12))
-    if tag == 10 {
+    if tag == 13 {
         set(b, c"setWantsLayer:", 1)
         let layer = get(b, c"layer")
         Native.real(layer, Native.sel(c"setCornerRadius:"), 20.0)
@@ -64,7 +64,7 @@ pub fn setup_controls(win: u64, content: u64, target: u64) needs { Native } {
     let _ = button(strip, "magnifyingglass", "Zoom", 31.0, 20, target)
     let _ = button(strip, "arrow.up.left.and.arrow.down.right", "Fit / Actual Size", 75.0, 21, target)
     let _ = button(strip, "backward.end.fill", "Previous", 143.0, 1, target)
-    put("slideButton", button(strip, "play.fill", "Play or pause slideshow", 186.0, 10, target))
+    put("slideButton", button(strip, "play.fill", "Play or pause slideshow", 186.0, 13, target))
     let _ = button(strip, "forward.end.fill", "Next", 229.0, 2, target)
     let _ = button(strip, "rotate.left", "Rotate left and save", 265.0, 8, target)
     let _ = button(strip, "rotate.right", "Rotate right and save", 301.0, 9, target)

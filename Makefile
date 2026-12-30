@@ -3,7 +3,7 @@ APP_NAME := Photo Viewer
 APP := build/$(APP_NAME).app
 EXECUTABLE := $(APP)/Contents/MacOS/$(APP_NAME)
 
-.PHONY: all app sign-developer-id clean
+.PHONY: all app sample sign-developer-id clean
 
 all: app
 
@@ -14,6 +14,11 @@ app:
 	cp Info.plist "$(APP)/Contents/Info.plist"
 	$(BLOOD) build -o "$(EXECUTABLE)"
 	codesign --force --deep --sign - "$(APP)"
+
+# Optional local playback fixture. FFmpeg is not needed by the app.
+sample:
+	mkdir -p build/samples
+	ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc2=size=960x540:rate=30:duration=8" -c:v libx264 -pix_fmt yuv420p -movflags +faststart build/samples/3.mp4
 
 # Optional distribution signing: make sign-developer-id IDENTITY="Developer ID Application: ..."
 sign-developer-id: app

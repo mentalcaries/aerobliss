@@ -9,13 +9,20 @@ priv fn flag(b: bool) -> u64 { if b { 1 } else { 0 } }
 priv fn settings() needs { Native } {
     let alert = get(get(Native.cls(c"NSAlert"), c"new"), c"autorelease")
     set(alert, c"setMessageText:", ns("Viewing Settings"))
-    let panel = make_view(c"NSView", Rect { x: 0.0, y: 0.0, w: 290.0, h: 182.0 })
-    let keys = ["NoFade", "NoWrap", "NoVideo", "FastSlides", "NoEnlarge"]
-    let labels = ["Crossfade between photos", "Loop through folder", "Include videos when browsing", "Faster slideshow (2 seconds)", "Enlarge small photos to fit"]
+    let panel = make_view(c"NSView", Rect { x: 0.0, y: 0.0, w: 304.0, h: 202.0 })
+    let scaling = make_view(c"NSPopUpButton", Rect { x: 0.0, y: 168.0, w: 304.0, h: 30.0 })
+    for title in ["Original — shrink to fit only", "Smart Fit — enlarge up to 2×", "Fill Window — fit without cropping"] {
+        set(scaling, c"addItemWithTitle:", ns(title))
+    }
+    set(scaling, c"setAccessibilityLabel:", ns("Photo scaling"))
+    set(scaling, c"selectItemAtIndex:", scaling_mode())
+    set(panel, c"addSubview:", scaling)
+    let keys = ["NoFade", "NoWrap", "NoVideo", "FastSlides"]
+    let labels = ["Crossfade between photos", "Loop through folder", "Include videos when browsing", "Faster slideshow (2 seconds)"]
     let boxes: Vec<u64> = []
-    for i in 0..5u64 {
+    for i in 0..4u64 {
         let box = Native.three(Native.cls(c"NSButton"), Native.sel(c"checkboxWithTitle:target:action:"), ns(labels[i]), 0, 0)
-        let _ = Native.frame(box, Native.sel(c"setFrame:"), Rect { x: 0.0, y: 158.0 - i.to_f64() * 27.0, w: 290.0, h: 24.0 })
+        let _ = Native.frame(box, Native.sel(c"setFrame:"), Rect { x: 0.0, y: 133.0 - i.to_f64() * 27.0, w: 290.0, h: 24.0 })
         set(box, c"setState:", flag(disabled(keys[i]) == (i == 3)))
         set(panel, c"addSubview:", box)
         boxes.push(box)
@@ -29,7 +36,8 @@ priv fn settings() needs { Native } {
     set(alert, c"addButtonWithTitle:", ns("Cancel"))
     if get(alert, c"runModal") == 1000 {
         let defaults = get(Native.cls(c"NSUserDefaults"), c"standardUserDefaults")
-        for i in 0..5u64 {
+        let _ = Native.two(defaults, Native.sel(c"setInteger:forKey:"), get(scaling, c"indexOfSelectedItem"), ns("PhotoScaling"))
+        for i in 0..4u64 {
             let _ = Native.two(defaults, Native.sel(c"setBool:forKey:"), flag((get(boxes[i], c"state") == 1) == (i == 3)), ns(keys[i]))
         }
         zoom(5)
@@ -60,6 +68,7 @@ priv fn interrupt_edit(tag: u64) -> bool needs { Native } {
 }
 
 priv fn display(request: u64) needs { Native } {
+    match_screen(request, Native.number(ref_for("win"), Native.sel(c"backingScaleFactor")))
     let image = lookup(request, "image")
     put("displayed", if image != 0 { request } else { 0 })
     let old = ref_for("scroll")
@@ -124,6 +133,8 @@ pub fn complete(_target: u64, _cmd: u64, req: u64) needs { Native } {
     if lookup(req, "session") != ref_for("session") { return }
     let path = lookup(req, "path")
     let kind = text_of(lookup(req, "kind"))
+    if kind == "refine" { finish_refinement(req); return }
+    if kind == "prefetch" && send(ref_for("cache"), c"objectForKey:", path) != 0 { return }
     if kind == "load" {
         if req != ref_for("pending") { return }
         put("pending", 0)
@@ -137,8 +148,14 @@ pub fn complete(_target: u64, _cmd: u64, req: u64) needs { Native } {
     if image != 0 {
         let size = Native.size(image, Native.sel(c"size"))
         let scale = Native.number(ref_for("win"), Native.sel(c"backingScaleFactor"))
-        Native.set_size(image, Native.sel(c"setSize:"), Size { w: size.w / scale, h: size.h / scale })
+        store(req, "backing", Native.double_box(Native.cls(c"NSNumber"), Native.sel(c"numberWithDouble:"), scale))
+        let full = get(lookup(req, "longEdge"), c"unsignedLongLongValue")
+        let edge = std.num.max(size.w, size.h)
+        let ratio = std.num.max(1.0, full.to_f64() / edge) / scale
+        Native.set_size(image, Native.sel(c"setSize:"), Size { w: size.w * ratio, h: size.h * ratio })
         let cost = (size.w * size.h * 4.0).to_u64() + get(lookup(req, "bytes"), c"length")
+        store(req, "cost", boxed(cost))
+        store(req, "previewEdge", boxed(edge.to_u64()))
         let _ = Native.three(ref_for("cache"), Native.sel(c"setObject:forKey:cost:"), req, path, cost)
     }
     if kind == "load" && send(path, c"isEqual:", ref_for("path")) != 0 { display(req) }
@@ -148,12 +165,13 @@ priv fn show(path: u64) needs { Native, Video } {
     let win = ref_for("win")
     let movie = is_movie(text_of(path))
     let video = ref_for("video")
-    if video != 0 {
-        video_stop(video)
-        set(video, c"setPlayer:", 0)
+    let leaving_video = video != 0 && get(video, c"player") != 0
+    if leaving_video {
+        video_close(video)
         set(video, c"setHidden:", 1)
     }
     let _ = get(ref_for("load"), c"cancelAllOperations")
+    cancel_refinement()
     put("pending", 0)
     put("displayed", 0)
     put("path", path)
@@ -162,6 +180,7 @@ priv fn show(path: u64) needs { Native, Video } {
     set(ref_for("prompt"), c"setHidden:", 1)
     set(ref_for("scroll"), c"setHidden:", flag(movie))
     if movie {
+        slide(true)
         stop_fade()
         if video == 0 {
             let r = Native.bounds(get(win, c"contentView"), Native.sel(c"bounds"))
@@ -175,6 +194,10 @@ priv fn show(path: u64) needs { Native, Video } {
         set(video, c"setHidden:", 0)
         video_open(video, text_of(path))
     } else {
+        if leaving_video {
+            set(ref_for("slideButton"), c"setToolTip:", ns("Play or pause slideshow"))
+            slide(true)
+        }
         let cached = send(ref_for("cache"), c"objectForKey:", path)
         if cached != 0 { display(cached) } else { schedule("load", path) }
     }
@@ -202,12 +225,14 @@ priv fn slide(stop: bool) needs { Native } {
         let seconds = if disabled("FastSlides") { 2.0 } else { 5.0 }
         put("timer", Native.timer(Native.cls(c"NSTimer"), Native.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), seconds, ref_for("target"), Native.sel(c"viewerAction:"), 0, 1))
     }
+    if is_movie(text_of(ref_for("path"))) { return }
     let icon = if play { "pause.fill" } else { "play.fill" }
     set(ref_for("slideButton"), c"setImage:", Native.two(Native.cls(c"NSImage"), Native.sel(c"imageWithSystemSymbolName:accessibilityDescription:"), ns(icon), ns("Slideshow")))
 }
 
 pub fn empty_view() needs { Native } {
     stop_fade()
+    cancel_refinement()
     for queue in ["scan", "load", "prefetch"] {
         let _ = get(ref_for(queue), c"cancelAllOperations")
     }
@@ -217,8 +242,10 @@ pub fn empty_view() needs { Native } {
     let _ = get(ref_for("cache"), c"removeAllObjects")
     set(ref_for("image"), c"setImage:", 0)
     zoom(5)
-    set(ref_for("video"), c"setPlayer:", 0)
+    video_close(ref_for("video"))
     set(ref_for("video"), c"setHidden:", 1)
+    set(ref_for("slideButton"), c"setToolTip:", ns("Play or pause slideshow"))
+    slide(true)
     set(ref_for("prompt"), c"setHidden:", 0)
     set(ref_for("win"), c"setTitle:", ns("Photo Viewer"))
     set(ref_for("win"), c"setSubtitle:", ns(""))
@@ -266,14 +293,14 @@ pub fn action(_target: u64, _cmd: u64, sender: u64) needs { Native, Video, Rotat
             if ref_for("trashOriginal") != 0 { restore_trash() } else { rotate_current(tag) }
         }
         20 => zoom_popup(sender)
-        21 => zoom(if ref_for("zoomMode") == 0 { 6 } else { 5 })
+        21 => toggle_zoom()
         23 => default_settings()
         22 => {
             slide(true)
             video_stop(ref_for("video"))
             trash_current()
         }
-        10 => slide(false)
+        10 => { if !is_movie(text_of(ref_for("path"))) { slide(false) } }
         11 => {
             let panel = get(Native.cls(c"NSOpenPanel"), c"openPanel")
             if get(panel, c"runModal") == 1 { start(get(get(panel, c"URL"), c"path")) }

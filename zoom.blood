@@ -29,16 +29,24 @@ pub fn center_image(clip: u64, cmd: u64, move proposed: Rect) -> Rect needs { Na
     constrained
 }
 
-priv fn fit_scale(size: Size, viewport: Size, enlarge: bool) -> f64 {
+priv fn scaling_mode() -> u64 needs { Native } {
+    let defaults = get(Native.cls(c"NSUserDefaults"), c"standardUserDefaults")
+    let mode = send(defaults, c"integerForKey:", ns("PhotoScaling"))
+    if mode <= 2 { mode } else { 0 }
+}
+
+priv fn fit_scale(size: Size, viewport: Size, mode: u64) -> f64 {
     if size.w <= 0.0 || size.h <= 0.0 || viewport.w <= 0.0 || viewport.h <= 0.0 { return 1.0 }
     let fit = std.num.min(viewport.w / size.w, viewport.h / size.h)
-    if enlarge { fit } else { std.num.min(fit, 1.0) }
+    match mode {
+        2 => fit
+        1 => std.num.min(fit, 2.0)
+        _ => std.num.min(fit, 1.0)
+    }
 }
 
 priv fn fit_image(scroll: u64, size: Size) -> f64 needs { Native } {
-    let defaults = get(Native.cls(c"NSUserDefaults"), c"standardUserDefaults")
-    let enlarge = send(defaults, c"boolForKey:", ns("NoEnlarge")) == 0
-    fit_scale(size, Native.size(scroll, Native.sel(c"contentSize")), enlarge)
+    fit_scale(size, Native.size(scroll, Native.sel(c"contentSize")), scaling_mode())
 }
 
 priv fn zoom_limits(scroll: u64, fit: f64, current: f64) needs { Native } {
@@ -80,16 +88,16 @@ pub fn zoom(tag: u64) needs { Native } {
         return
     }
     let size = Native.size(bitmap, Native.sel(c"size"))
-    let fit = fit_image(scroll, size)
+    let fit = if tag == 7 { fit_scale(size, Native.size(scroll, Native.sel(c"contentSize")), 2) } else { fit_image(scroll, size) }
     let current = Native.number(scroll, Native.sel(c"magnification"))
     match tag {
-        5 | 6 => {
+        5 | 6 | 7 => {
             zoom_limits(scroll, fit, current)
-            if tag == 6 { put("zoomMode", boxed(6)) }
+            if tag != 5 { put("zoomMode", boxed(tag)) }
             // The document always measures the photo at 100%; AppKit handles scrolling.
             Native.set_size(image, Native.sel(c"setFrameSize:"), size)
-            center_zoom(scroll, size, if tag == 5 { fit } else { 1.0 })
-            zoom_limits(scroll, fit, if tag == 5 { fit } else { 1.0 })
+            center_zoom(scroll, size, if tag == 6 { 1.0 } else { fit })
+            zoom_limits(scroll, fit, if tag == 6 { 1.0 } else { fit })
         }
         3 | 4 => {
             put("zoomMode", boxed(tag))
@@ -101,16 +109,46 @@ pub fn zoom(tag: u64) needs { Native } {
         _ => {}
     }
     sync_slider(scroll)
+    refine_for_zoom()
+}
+
+priv fn toggle_zoom() needs { Native } {
+    let scroll = ref_for("scroll")
+    let value = Native.number(scroll, Native.sel(c"magnification"))
+    if value > 0.999 && value < 1.001 {
+        zoom(if scaling_mode() == 0 { 7 } else { 5 })
+    } else { zoom(6) }
 }
 
 @c_fn("pv_zoom_click")
 pub fn zoom_double_click(_target: u64, _cmd: u64, _gesture: u64) needs { Native } {
-    zoom(if get(ref_for("zoomMode"), c"unsignedLongLongValue") == 6 { 5 } else { 6 })
+    toggle_zoom()
+}
+
+priv fn match_screen(photo: u64, scale: f64) needs { Native } {
+    let old = Native.number(lookup(photo, "backing"), Native.sel(c"doubleValue"))
+    if old <= 0.0 || scale <= 0.0 || old == scale { return }
+    let size = Native.size(lookup(photo, "image"), Native.sel(c"size"))
+    for key in ["image", "smart", "detail"] {
+        let bitmap = lookup(photo, key)
+        if bitmap != 0 {
+            Native.set_size(bitmap, Native.sel(c"setSize:"), Size { w: size.w * old / scale, h: size.h * old / scale })
+        }
+    }
+    store(photo, "backing", Native.double_box(Native.cls(c"NSNumber"), Native.sel(c"numberWithDouble:"), scale))
 }
 
 @c_fn("pv_zoom_resize")
-pub fn zoom_resize(_target: u64, _cmd: u64, _notification: u64) needs { Native } {
+pub fn zoom_resize(_target: u64, _cmd: u64, notification: u64) needs { Native } {
+    let object = get(notification, c"object")
+    if object == ref_for("win") && object != 0 {
+        if ref_for("displayed") == 0 { return }
+        match_screen(ref_for("displayed"), Native.number(object, Native.sel(c"backingScaleFactor")))
+        let bitmap = get(ref_for("image"), c"image")
+        Native.set_size(ref_for("image"), Native.sel(c"setFrameSize:"), Native.size(bitmap, Native.sel(c"size")))
+    } else if object != get(ref_for("scroll"), c"contentView") { return }
     if ref_for("zoomMode") == 0 { zoom(5) }
+    else if get(ref_for("zoomMode"), c"unsignedLongLongValue") == 7 { zoom(7) }
     else {
         let bitmap = get(ref_for("image"), c"image")
         if bitmap == 0 { return }
@@ -125,6 +163,7 @@ pub fn zoom_resize(_target: u64, _cmd: u64, _notification: u64) needs { Native }
 pub fn zoom_live_magnify(_target: u64, _cmd: u64, _notification: u64) needs { Native } {
     put("zoomMode", boxed(4))
     sync_slider(ref_for("scroll"))
+    refine_for_zoom()
 }
 
 @c_fn("pv_zoom_slider")
@@ -133,6 +172,7 @@ pub fn zoom_slider_changed(_target: u64, _cmd: u64, slider: u64) needs { Native 
     put("zoomMode", boxed(4))
     Native.real(scroll, Native.sel(c"setMagnification:"), Native.number(slider, Native.sel(c"doubleValue")).exp2())
     sync_slider(scroll)
+    refine_for_zoom()
 }
 
 pub fn configure_zoom(scroll: u64, image: u64, target: u64) needs { Native, ZoomRuntime } {
@@ -158,6 +198,7 @@ pub fn configure_zoom(scroll: u64, image: u64, target: u64) needs { Native, Zoom
         assert Native.method(cls, Native.sel(c"pvZoomResize:"), ZoomRuntime.resize_ptr().raw(), c"v@:@")
         assert Native.method(cls, Native.sel(c"pvZoomMagnify:"), ZoomRuntime.magnify_ptr().raw(), c"v@:@")
         assert Native.method(cls, Native.sel(c"pvZoomSlider:"), ZoomRuntime.slider_ptr().raw(), c"v@:@")
+        ZoomRuntime.observe(get(Native.cls(c"NSNotificationCenter"), c"defaultCenter"), Native.sel(c"addObserver:selector:name:object:"), target, Native.sel(c"pvZoomResize:"), ns("NSWindowDidChangeBackingPropertiesNotification"), ref_for("win"))
     }
     let click = Native.two(get(Native.cls(c"NSClickGestureRecognizer"), c"alloc"), Native.sel(c"initWithTarget:action:"), target, Native.sel(c"pvZoomClick:"))
     set(click, c"setNumberOfClicksRequired:", 2)
@@ -208,8 +249,11 @@ test "fit magnification respects aspect ratio and optional enlargement" {
     let viewport = Size { w: 800.0, h: 600.0 }
     let small = Size { w: 400.0, h: 200.0 }
     let large = Size { w: 800.0, h: 1200.0 }
-    assert fit_scale(small, viewport, true) == 2.0
-    assert fit_scale(small, viewport, false) == 1.0
-    assert fit_scale(large, viewport, false) == 0.5
-    assert fit_scale(large, Size { w: 200.0, h: 600.0 }, true) == 0.25
+    assert fit_scale(small, viewport, 0) == 1.0
+    assert fit_scale(large, viewport, 0) == 0.5
+    let tiny = Size { w: 100.0, h: 100.0 }
+    assert fit_scale(tiny, viewport, 1) == 2.0
+    assert fit_scale(tiny, viewport, 2) == 6.0
+    assert fit_scale(small, Size { w: 600.0, h: 500.0 }, 1) == 1.5
+    assert fit_scale(large, Size { w: 200.0, h: 600.0 }, 2) == 0.25
 }

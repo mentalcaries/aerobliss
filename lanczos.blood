@@ -1,0 +1,114 @@
+namespace viewer
+
+pub extern service Lanczos {
+    fn lock(obj: u64) -> i32 = "objc_sync_enter"
+    fn unlock(obj: u64) -> i32 = "objc_sync_exit"
+    fn drain(pool: u64, sel: u64) = "objc_msgSend"
+    fn scalar(obj: u64, sel: u64, value: f32) = "objc_msgSend"
+    fn render(ctx: u64, sel: u64, image: u64, move bounds: Rect, format: i32, space: u64, deferred: bool) -> u64 = "objc_msgSend"
+    fn width(image: u64) -> u64 = "CGImageGetWidth"
+    fn height(image: u64) -> u64 = "CGImageGetHeight"
+    fn bits(image: u64) -> u64 = "CGImageGetBitsPerComponent"
+    fn space(image: u64) -> u64 = "CGImageGetColorSpace"
+    fn model(space: u64) -> i32 = "CGColorSpaceGetModel"
+    fn supports_output(space: u64) -> bool = "CGColorSpaceSupportsOutput"
+    fn symbol(handle: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+    fn read_format(mut value: i32, address: u64, size: u64) -> u64 = "memcpy"
+}
+
+// The class retains one process-wide, thread-safe CIContext. Serialize only
+// initialization; Core Image selects its hardware renderer by default.
+priv fn lanczos_context() -> u64 needs { Native, Lanczos } {
+    let cls = Native.cls(c"CIContext")
+    if cls == 0 { return 0 }
+    let key = Native.sel(c"pv_lanczosContext")
+    let existing = Native.associated(cls, key)
+    if existing != 0 { return existing }
+    if Lanczos.lock(cls) != 0 { return 0 }
+    defer { let _ = Lanczos.unlock(cls) }
+    let cached = Native.associated(cls, key)
+    if cached != 0 { return cached }
+    let ctx = get(cls, c"context")
+    if ctx != 0 { Native.associate(cls, key, ctx, 0x301) }
+    ctx
+}
+
+// Borrow cg. Return a retained CGImage (+1) or zero on failure.
+pub fn upscale(cg: u64) -> u64 needs { Native, Lanczos } {
+    if cg == 0 { return 0 }
+    let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+    defer Lanczos.drain(pool, Native.sel(c"drain"))
+    let ctx = lanczos_context()
+    if ctx == 0 { return 0 }
+    let input = send(Native.cls(c"CIImage"), c"imageWithCGImage:", cg)
+    if input == 0 { return 0 }
+    // Clamp before filtering so the kernel never samples transparent black
+    // outside the photo. Crop back to the exact doubled size during render.
+    let filter = get(Native.cls(c"CIFilter"), c"lanczosScaleTransformFilter")
+    set(filter, c"setInputImage:", get(input, c"imageByClampingToExtent"))
+    Lanczos.scalar(filter, Native.sel(c"setScale:"), 2.0)
+    Lanczos.scalar(filter, Native.sel(c"setAspectRatio:"), 1.0)
+    let output = get(filter, c"outputImage")
+    if output == 0 { return 0 }
+    let w = Lanczos.width(cg) * 2
+    let h = Lanczos.height(cg) * 2
+    let bounds = Rect { x: 0.0, y: 0.0, w: w.to_f64(), h: h.to_f64() }
+    // Preserve RGB profiles. For other models, let Core Image convert to
+    // its default RGB output rather than tagging RGBA with an invalid profile.
+    let space = Lanczos.space(cg)
+    if space != 0 && (Lanczos.model(space) != 1 || !Lanczos.supports_output(space)) { space = 0 }
+    let name = if Lanczos.bits(cg) > 8 { c"kCIFormatRGBAh" } else { c"kCIFormatRGBA8" }
+    let address = Lanczos.symbol(0xfffffffffffffffe, name)
+    if address == 0 { return 0 }
+    let format: i32 = 0
+    let _ = Lanczos.read_format(mut format, address, 4)
+    let selector = Native.sel(c"createCGImage:fromRect:format:colorSpace:deferred:")
+    let result = Lanczos.render(ctx, selector, output, bounds, format, space, false)
+    if result != 0 && (Lanczos.width(result) != w || Lanczos.height(result) != h) {
+        Native.release(result)
+        return 0
+    }
+    result
+}
+
+priv extern service LanczosFixture {
+    fn rgb() -> u64 = "CGColorSpaceCreateDeviceRGB"
+    fn bitmap(data: u64, w: u64, h: u64, bits: u64, stride: u64, space: u64, flags: u32) -> u64 = "CGBitmapContextCreate"
+    fn color(ctx: u64, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBFillColor"
+    fn fill(ctx: u64, move bounds: Rect) = "CGContextFillRect"
+    fn image(ctx: u64) -> u64 = "CGBitmapContextCreateImage"
+    fn draw(ctx: u64, move bounds: Rect, image: u64) = "CGContextDrawImage"
+    fn data(ctx: u64) -> u64 = "CGBitmapContextGetData"
+    fn pixel(mut value: u32, address: u64, size: u64) -> u64 = "memcpy"
+}
+
+test "Lanczos doubles dimensions and preserves translucent red at the edge" {
+    provide { Native, Lanczos, LanczosFixture } {
+        assert upscale(0) == 0
+        let space = LanczosFixture.rgb()
+        assert space != 0
+        defer Native.release(space)
+        let src = LanczosFixture.bitmap(0, 7, 5, 8, 28, space, 1)
+        assert src != 0
+        defer Native.release(src)
+        LanczosFixture.color(src, 1.0, 0.0, 0.0, 0.5)
+        LanczosFixture.fill(src, Rect { x: 0.0, y: 0.0, w: 7.0, h: 5.0 })
+        let cg = LanczosFixture.image(src)
+        assert cg != 0
+        defer Native.release(cg)
+        let result = upscale(cg)
+        assert result != 0
+        defer Native.release(result)
+        assert Lanczos.width(result) == 14 && Lanczos.height(result) == 10
+        let dst = LanczosFixture.bitmap(0, 14, 10, 8, 56, space, 1)
+        assert dst != 0
+        defer Native.release(dst)
+        LanczosFixture.draw(dst, Rect { x: 0.0, y: 0.0, w: 14.0, h: 10.0 }, result)
+        let pixel: u32 = 0
+        let _ = LanczosFixture.pixel(mut pixel, LanczosFixture.data(dst), 4)
+        let alpha = pixel >> 24
+        let red = pixel & 255
+        assert alpha >= 126 && alpha <= 130
+        assert red >= 126 && red <= 130
+    }
+}

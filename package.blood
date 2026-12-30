@@ -5,6 +5,6 @@ Package {
     entry: "viewer.main"
     ffi: Ffi {
         symbols: ["*"]
-        macos: Link { frameworks: ["Cocoa", "QuartzCore", "ImageIO", "AVKit", "AVFoundation", "CoreGraphics", "CoreFoundation", "UniformTypeIdentifiers"] }
+        macos: Link { frameworks: ["Cocoa", "QuartzCore", "ImageIO", "CoreImage", "AVKit", "AVFoundation", "CoreGraphics", "CoreFoundation", "UniformTypeIdentifiers"] }
     }
 }

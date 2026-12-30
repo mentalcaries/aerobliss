@@ -40,7 +40,7 @@ test "AppKit right arrow reaches the viewer and updates selection" {
             assert get(control, c"image") != 0
             tags.push(get(control, c"tag"))
         }
-        assert tags == [20, 21, 1, 10, 2, 8, 9, 22]
+        assert tags == [20, 21, 1, 13, 2, 8, 9, 22]
         // Verify the shortcut while there is no current file to move.
         let delete = ns("\u{7f}")
         let deletion = Events.key(Native.cls(c"NSEvent"), Native.sel(c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"), 10, Size { w: 0.0, h: 0.0 }, 1048576, 0.0, 0, 0, delete, delete, false, 51)
@@ -50,6 +50,12 @@ test "AppKit right arrow reaches the viewer and updates selection" {
         set(files, c"addObject:", ns("/b.jpg"))
         put("files", files)
         put("path", ns("/a.jpg"))
+        let space = ns(" ")
+        let play = Events.key(Native.cls(c"NSEvent"), Native.sel(c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"), 10, Size { w: 0.0, h: 0.0 }, 0, 0.0, 0, 0, space, space, false, 49)
+        assert send(get(app(), c"mainMenu"), c"performKeyEquivalent:", play) != 0
+        assert ref_for("timer") != 0
+        set(ref_for("slideButton"), c"performClick:", 0)
+        assert ref_for("timer") == 0
         let right = ns("\u{f703}")
         let event = Events.key(Native.cls(c"NSEvent"), Native.sel(c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"), 10, Size { w: 0.0, h: 0.0 }, 10485760, 0.0, 0, 0, right, right, false, 124)
         assert send(get(app(), c"mainMenu"), c"performKeyEquivalent:", event) != 0
@@ -77,6 +83,11 @@ test "AppKit right arrow reaches the viewer and updates selection" {
         let tall = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
         store(wide, "image", landscape)
         store(tall, "image", portrait)
+        store(wide, "backing", boxed(2))
+        match_screen(wide, 1.0)
+        assert Native.size(landscape, Native.sel(c"size")).w == 3600.0
+        match_screen(wide, 2.0)
+        assert Native.size(landscape, Native.sel(c"size")).w == 1800.0
         display(wide)
         assert ref_for("fadeTimer") == 0
         let first = ref_for("scroll")

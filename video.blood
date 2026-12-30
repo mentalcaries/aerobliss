@@ -1,83 +1,106 @@
 namespace viewer
 
 @repr(C) @derive(Copy)
-struct VideoRect {
-    x: f64
-    y: f64
-    w: f64
-    h: f64
-}
-
-@repr(C) @derive(Copy)
-struct VideoTime {
+priv struct VideoTime {
     value: i64
     timescale: i32
     flags: u32
     epoch: i64
 }
 
-extern service Video {
-    fn cls(name: std.ffi.CStr) -> u64 = "objc_getClass"
-    fn sel(name: std.ffi.CStr) -> u64 = "sel_registerName"
-    fn send(o: u64, s: u64) -> u64 = "objc_msgSend"
-    fn one(o: u64, s: u64, a: u64) -> u64 = "objc_msgSend"
-    fn frame(o: u64, s: u64, move r: VideoRect) -> u64 = "objc_msgSend"
+pub extern service Video {
     fn rate(o: u64, s: u64) -> f32 = "objc_msgSend"
+    fn time(o: u64, s: u64) -> VideoTime = "objc_msgSend"
     fn seek(o: u64, s: u64, move time: VideoTime, move before: VideoTime, move after: VideoTime) = "objc_msgSend"
-    fn string(o: u64, s: u64, c: std.ffi.CStr) -> u64 = "objc_msgSend"
+    fn add_tick(cls: u64, s: u64, imp: (u64, u64, u64) -> (), types: std.ffi.CStr) -> bool = "class_addMethod"
 }
 
-pub fn video_view(x: f64, y: f64, w: f64, h: f64) -> u64 needs { Video } {
-    let cls = Video.cls(c"AVPlayerView")
-    let view = Video.send(cls, Video.sel(c"alloc"))
-    Video.frame(view, Video.sel(c"initWithFrame:"), VideoRect { x, y, w, h })
+pub fn video_view(x: f64, y: f64, w: f64, h: f64) -> u64 needs { Native } {
+    let view = make_view(c"AVPlayerView", Rect { x, y, w, h })
+    // AVPlayerViewControlsStyleInline includes the timeline, time and volume.
+    set(view, c"setControlsStyle:", 1)
+    view
 }
 
-pub fn video_open(view: u64, path: str) needs { Video } {
-    provide { std.mem.Arena } {
-        let cpath = std.ffi.CStr.from_str(path) ?? c""
-        let path_string = Video.string(
-            Video.cls(c"NSString"),
-            Video.sel(c"stringWithUTF8String:"),
-            cpath
-        )
-        let url = Video.one(
-            Video.cls(c"NSURL"),
-            Video.sel(c"fileURLWithPath:"),
-            path_string
-        )
-        let item = Video.one(
-            Video.cls(c"AVPlayerItem"),
-            Video.sel(c"playerItemWithURL:"),
-            url
-        )
-        let player = Video.one(
-            Video.cls(c"AVPlayer"),
-            Video.sel(c"playerWithPlayerItem:"),
-            item
-        )
-        let _ = Video.one(view, Video.sel(c"setPlayer:"), player)
-        let _ = Video.one(player, Video.sel(c"pause"), 0)
-        let zero = VideoTime { value: 0, timescale: 1, flags: 1, epoch: 0 }
-        Video.seek(player, Video.sel(c"seekToTime:toleranceBefore:toleranceAfter:"), zero, zero, zero)
+priv fn rewind_video(player: u64) needs { Native, Video } {
+    let zero = VideoTime { value: 0, timescale: 1, flags: 1, epoch: 0 }
+    Video.seek(player, Native.sel(c"seekToTime:toleranceBefore:toleranceAfter:"), zero, zero, zero)
+}
+
+priv fn at_video_end(player: u64) -> bool needs { Native, Video } {
+    let item = get(player, c"currentItem")
+    if item == 0 { return false }
+    let end = Video.time(item, Native.sel(c"duration"))
+    let now = Video.time(player, Native.sel(c"currentTime"))
+    end.timescale > 0 && now.timescale > 0 && end.value > 0 &&
+        now.value.to_f64() / now.timescale.to_f64() >= end.value.to_f64() / end.timescale.to_f64()
+}
+
+priv fn sync_video_button(player: u64) needs { Native, Video } {
+    let playing = Video.rate(player, Native.sel(c"rate")) != 0.0
+    let key = Native.sel(c"pvVideoPlaying")
+    let previous = Native.associated(player, key)
+    if previous != 0 && (get(previous, c"boolValue") != 0) == playing { return }
+    Native.associate(player, key, send(Native.cls(c"NSNumber"), c"numberWithBool:", if playing { 1 } else { 0 }), 1)
+    let button = ref_for("slideButton")
+    let icon = if playing { "pause.fill" } else { "play.fill" }
+    let tip = ns(if playing { "Pause video (Space)" } else { "Play video (Space)" })
+    set(button, c"setImage:", Native.two(Native.cls(c"NSImage"), Native.sel(c"imageWithSystemSymbolName:accessibilityDescription:"), ns(icon), tip))
+    set(button, c"setToolTip:", tip)
+}
+
+@c_fn("pv_video_tick")
+pub fn video_tick(_target: u64, _cmd: u64, timer: u64) needs { Native, Video } {
+    let player = get(timer, c"userInfo")
+    if player != 0 { sync_video_button(player) }
+}
+
+pub fn video_open(view: u64, path: str) needs { Native, Video } {
+    video_close(view)
+    let url = send(Native.cls(c"NSURL"), c"fileURLWithPath:", ns(path))
+    let player = send(Native.cls(c"AVPlayer"), c"playerWithURL:", url)
+    set(view, c"setPlayer:", player)
+    let _ = get(player, c"pause")
+    rewind_video(player)
+    sync_video_button(player)
+
+    // Observe native controls and natural completion on the main run loop.
+    let cls = Native.cls(c"PVPlaybackMonitor")
+    let tick = Native.sel(c"videoTick:")
+    if cls == 0 {
+        cls = Native.subclass(Native.cls(c"NSObject"), c"PVPlaybackMonitor", 0)
+        assert Video.add_tick(cls, tick, video_tick, c"v@:@")
+        Native.register(cls)
     }
+    let target = get(get(cls, c"new"), c"autorelease")
+    let timer = Native.timer(Native.cls(c"NSTimer"), Native.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), 0.15, target, tick, player, 1)
+    Native.associate(view, Native.sel(c"pvVideoTimer"), timer, 1)
 }
 
-pub fn video_stop(view: u64) needs { Video } {
-    let player = Video.send(view, Video.sel(c"player"))
-    if player != 0 {
-        let _ = Video.one(player, Video.sel(c"pause"), 0)
-    }
+pub fn video_close(view: u64) needs { Native } {
+    if view == 0 { return }
+    let key = Native.sel(c"pvVideoTimer")
+    let _ = get(Native.associated(view, key), c"invalidate")
+    Native.associate(view, key, 0, 1)
+    let _ = get(get(view, c"player"), c"pause")
+    set(view, c"setPlayer:", 0)
 }
 
-pub fn video_toggle(view: u64) needs { Video } {
-    let player = Video.send(view, Video.sel(c"player"))
-    if player != 0 {
-        let rate = Video.rate(player, Video.sel(c"rate"))
-        if rate == 0.0 {
-            let _ = Video.one(player, Video.sel(c"play"), 0)
-        } else {
-            let _ = Video.one(player, Video.sel(c"pause"), 0)
-        }
+pub fn video_stop(view: u64) needs { Native, Video } {
+    let player = get(view, c"player")
+    if player == 0 { return }
+    let _ = get(player, c"pause")
+    sync_video_button(player)
+}
+
+pub fn video_toggle(view: u64) needs { Native, Video } {
+    let player = get(view, c"player")
+    if player == 0 { return }
+    if Video.rate(player, Native.sel(c"rate")) != 0.0 {
+        video_stop(view)
+        return
     }
+    if at_video_end(player) { rewind_video(player) }
+    let _ = get(player, c"play")
+    sync_video_button(player)
 }

@@ -19,20 +19,28 @@ signature, notarization and stapling.
 | ← / → | Previous / next in filename order |
 | ↑ / ↓ | First / last |
 | ⌘+ / ⌘− | Zoom in / out |
-| ⌘0 / ⌘1 | Fit / view decoded pixels at actual size |
+| ⌘0 / ⌘1 | Return to preferred scaling / view at actual size |
 | Double-click | Toggle fit and actual size |
 | Magnifying glass | Open the zoom slider |
 | ⌘R / ⇧⌘R | Rotate right / left and **save the change to disk** |
 | ⌘Delete | Move the current file to the Mac Trash |
 | ⌘Z | Undo the latest move to Trash or saved rotation in this session |
-| Space | Toggle video playback or photo slideshow |
+| Space or center button | Play, pause or replay the video; toggle slideshow for photos |
 | F5 | Toggle slideshow |
 | ⌃⌘F | Full screen |
 | Escape | Stop slideshow and exit full screen |
 | ⌘, | Open viewing settings and default app options |
 
-Small images enlarge to fit by default. Uncheck **Enlarge small photos to fit**
-to keep them at actual size. Use the center play button for a photo slideshow.
+Choose a scaling mode in **Photo Viewer → Settings**:
+
+- **Original** (default) shrinks large photos to fit and leaves small ones at
+  one source pixel per display pixel. Double-click a small photo to enlarge
+  it temporarily, and double-click again to return to actual size.
+- **Smart Fit** enlarges up to 2× using a cached, background Lanczos pass on
+  still photos. This interpolates existing pixels without altering the file.
+- **Fill Window** scales proportionally to the largest size that fits without cropping.
+
+Animated GIFs use native playback and scaling. Manual zoom works in every mode.
 Photos dissolve over 150 ms. Rapid browsing, Reduce Motion, and turning off
 crossfades skip the animation. If you press Trash, Rotate or Undo during a
 dissolve, the first press finishes revealing the selected file. Press again
@@ -48,8 +56,10 @@ associations are left alone. To switch back, select a file in Finder, choose
 
 The folder list is a snapshot. Reopen a file to pick up external changes.
 The slideshow skips videos. Supported extensions are in `folder.blood`;
-actual playback depends on macOS codecs. Still previews are limited to
-3,840 pixels on the longest side. Rotation uses ImageIO orientation metadata
+actual playback depends on macOS codecs. Still previews start at up to
+3,840 pixels on the longest side. Zooming beyond that requests additional
+detail from the original, capped at 8,192 pixels to bound memory use.
+Rotation uses ImageIO orientation metadata
 and declines formats it cannot update losslessly. Avoid simultaneous edits
 in other apps. Undo is session-only. A trashed file must still be present and
 its original path must be free to restore it.
@@ -61,3 +71,6 @@ Run `~/.blood/bin/blood check`, `~/.blood/bin/blood lint`, and
 `~/.blood/bin/blood test --engine native` in a logged-in macOS session.
 The tests exercise AppKit keyboard dispatch, file ordering and filtering,
 orientation composition, replacement and stale-write rejection.
+
+With FFmpeg installed, `make sample` creates an eight-second moving H.264
+test pattern at `build/samples/3.mp4` for checking playback and replay.
