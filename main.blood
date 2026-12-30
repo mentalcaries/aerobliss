@@ -98,7 +98,7 @@ pub fn main() {
         let _ = send(application, c"setActivationPolicy:", 0)
         dock_icon(application)
         let win = Native.window(get(Native.cls(c"NSWindow"), c"alloc"), Native.sel(c"initWithContentRect:styleMask:backing:defer:"), Rect { x: 0.0, y: 0.0, w: 960.0, h: 660.0 }, 15, 2, 0)
-        let _ = send(win, c"setTitle:", ns("Photo Viewer"))
+        let _ = send(win, c"setTitle:", ns("Aero Bliss"))
         Native.set_size(win, Native.sel(c"setContentMinSize:"), Size { w: 408.0, h: 300.0 })
         set(win, c"setReleasedWhenClosed:", 0)
         put("win", win)

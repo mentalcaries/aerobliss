@@ -89,9 +89,9 @@ pub fn setup_controls(win: u64, content: u64, target: u64) needs { Native } {
     let _ = button(strip, "trash", "Move to Trash (⌘ Delete)", 343.0, 22, target)
 
     let bar = get(Native.cls(c"NSMenu"), c"new")
-    let application = submenu(bar, "Photo Viewer")
+    let application = submenu(bar, "Aero Bliss")
     menu_item(application, "Settings…", ",", 1048576, 12, target)
-    menu_item(application, "Quit Photo Viewer", "q", 1048576, 16, target)
+    menu_item(application, "Quit Aero Bliss", "q", 1048576, 16, target)
     let file = submenu(bar, "File")
     menu_item(file, "Open…", "o", 1048576, 11, target)
     menu_item(file, "Move to Trash", "\u{7f}", 1048576, 22, target)

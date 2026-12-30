@@ -1,12 +1,14 @@
-# Photo Viewer
+# Aero Bliss
 
-A lightweight photo and video viewer for **macOS 15+ on Apple Silicon**, inspired by the picture viewers in Windows XP and Windows 7. Open a photo from Finder and use the arrow keys to browse its folder. There’s no library to import or organize.
+Aero Bliss is a lightweight photo and video viewer for **macOS 15+ on Apple Silicon**. Open a photo from Finder and use the arrow keys to browse its folder. There’s no library to import or organize.
 
-![Photo Viewer displaying a lakeside cabin in the mountains, with navigation and editing controls below the photo](docs/screenshots/photo.jpg)
+![Aero Bliss displaying a lakeside cabin in the mountains, with navigation and editing controls below the photo](docs/screenshots/photo.jpg)
+
+The classic Windows picture viewers inspired the way you browse. The name pays tribute to Windows 7’s **Aero** interface and **Bliss**, the green hillside on the Windows XP desktop.
 
 ## Browsing a folder
 
-Choose **Open With → Photo Viewer** in Finder, or press **⌘O** in the app. Files appear in natural filename order, so `Photo 2` comes before `Photo 10`. Reopen a file to refresh the folder after adding or removing items elsewhere.
+Choose **Open With → Aero Bliss** in Finder, or press **⌘O** in the app. Files appear in natural filename order, so `Photo 2` comes before `Photo 10`. Reopen a file to refresh the folder after adding or removing items elsewhere.
 
 The toolbar changes with the file. Previous, Play and Next stay in the same place. On photos, Play starts a slideshow that skips videos. Videos open paused on the first frame, with a timeline, volume and mute controls.
 
@@ -23,7 +25,7 @@ The toolbar changes with the file. Previous, Play and Next stay in the same plac
 - **Rotation.** Turning a photo **saves the change to disk** when its orientation can be updated losslessly. By default, the whole photo stays visible after a turn. Choose **Restore previous zoom** to return to the detail you were inspecting.
 - **Undo.** Press **⌘Z** to reverse the most recent rotation or move to Trash in the current session. Restoring a file requires its original path to be free. If macOS blocks access to Trash, use **Put Back** in Finder.
 
-Open **Settings** with **⌘,** to change scaling, rotation, transitions and slideshow speed. macOS remembers your choices between launches. To make the app your default, move it to Applications and choose **Set as Default Photo Viewer…**. Only the image types you select are affected.
+Open **Settings** with **⌘,** to change scaling, rotation, transitions and slideshow speed. macOS remembers your choices between launches. To make the app your default, move it to Applications and choose **Set Aero Bliss as Default…**. Only the image types you select are affected.
 
 ## Keyboard shortcuts
 
@@ -51,7 +53,7 @@ Install Blood **0.0.26** and the Xcode Command Line Tools, then run:
 
 ```sh
 make app
-open "build/Photo Viewer.app"
+open "build/Aero Bliss.app"
 ```
 
 The Makefile uses `~/.blood/bin/blood` by default. The local build is ad-hoc signed. Public distribution requires Developer ID signing and notarization.

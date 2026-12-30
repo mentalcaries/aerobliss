@@ -5,15 +5,15 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Photo Viewer</string>
+	<string>Aero Bliss</string>
 	<key>CFBundleExecutable</key>
-	<string>Photo Viewer</string>
+	<string>Aero Bliss</string>
 	<key>CFBundleIdentifier</key>
 	<string>app.photoviewer.PhotoViewer</string>
 	<key>CFBundleIconFile</key>
 	<string>Viewer.icns</string>
 	<key>CFBundleName</key>
-	<string>Photo Viewer</string>
+	<string>Aero Bliss</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleVersion</key>

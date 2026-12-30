@@ -104,7 +104,7 @@ pub fn defaults_result(_target: u64, _cmd: u64, error: u64) needs { Native } {
     let status = if error != 0 {
         text_of(get(error, c"localizedDescription"))
     } else if send(handler_url(lookup(row, "type")), c"isEqual:", viewer_url()) != 0 {
-        "Photo Viewer"
+        "Aero Bliss"
     } else {
         "Change could not be verified"
     }
@@ -153,11 +153,11 @@ pub fn default_settings() needs { Native, DefaultsRuntime } {
         return
     }
     if !install_defaults() || text_of(get(viewer_url(), c"pathExtension")) != "app" {
-        default_notice("Default apps unavailable", "Open Photo Viewer from its application bundle.")
+        default_notice("Default apps unavailable", "Open Aero Bliss from its application bundle.")
         return
     }
     let alert = get(get(Native.cls(c"NSAlert"), c"new"), c"autorelease")
-    set(alert, c"setMessageText:", ns("Open images with Photo Viewer"))
+    set(alert, c"setMessageText:", ns("Open images with Aero Bliss"))
     set(alert, c"setInformativeText:", ns("Choose formats to change. The current app appears beside each format. macOS may ask for confirmation for each change."))
     let view = make_view(c"NSView", Rect { x: 0.0, y: 0.0, w: 350.0, h: 288.0 })
     let rows = get(Native.cls(c"NSMutableArray"), c"array")

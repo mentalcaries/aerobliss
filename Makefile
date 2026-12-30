@@ -1,5 +1,5 @@
 BLOOD ?= $(HOME)/.blood/bin/blood
-APP_NAME := Photo Viewer
+APP_NAME := Aero Bliss
 APP := build/$(APP_NAME).app
 EXECUTABLE := $(APP)/Contents/MacOS/$(APP_NAME)
 

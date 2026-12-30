@@ -36,7 +36,7 @@ priv fn settings() needs { Native } {
         set(panel, c"addSubview:", box)
         boxes.push(box)
     }
-    let choose = Native.three(Native.cls(c"NSButton"), Native.sel(c"buttonWithTitle:target:action:"), ns("Set as Default Photo Viewer…"), ref_for("target"), Native.sel(c"viewerAction:"))
+    let choose = Native.three(Native.cls(c"NSButton"), Native.sel(c"buttonWithTitle:target:action:"), ns("Set Aero Bliss as Default…"), ref_for("target"), Native.sel(c"viewerAction:"))
     set(choose, c"setTag:", 23)
     let _ = Native.frame(choose, Native.sel(c"setFrame:"), Rect { x: 0.0, y: 2.0, w: 250.0, h: 32.0 })
     set(panel, c"addSubview:", choose)
@@ -278,7 +278,7 @@ pub fn empty_view() needs { Native } {
     set(ref_for("scroll"), c"setHidden:", 0)
     slide(true)
     set(ref_for("prompt"), c"setHidden:", 0)
-    set(ref_for("win"), c"setTitle:", ns("Photo Viewer"))
+    set(ref_for("win"), c"setTitle:", ns("Aero Bliss"))
     set(ref_for("win"), c"setSubtitle:", ns(""))
 }
 
