@@ -9,20 +9,20 @@ priv fn flag(b: bool) -> u64 { if b { 1 } else { 0 } }
 priv fn settings() needs { Native } {
     let alert = get(get(Native.cls(c"NSAlert"), c"new"), c"autorelease")
     set(alert, c"setMessageText:", ns("Viewing Settings"))
-    let panel = make_view(c"NSView", Rect { x: 0.0, y: 0.0, w: 304.0, h: 202.0 })
-    let scaling = make_view(c"NSPopUpButton", Rect { x: 0.0, y: 168.0, w: 304.0, h: 30.0 })
+    let panel = make_view(c"NSView", Rect { x: 0.0, y: 0.0, w: 304.0, h: 229.0 })
+    let scaling = make_view(c"NSPopUpButton", Rect { x: 0.0, y: 195.0, w: 304.0, h: 30.0 })
     for title in ["Original — shrink to fit only", "Smart Fit — enlarge up to 2×", "Fill Window — fit without cropping"] {
         set(scaling, c"addItemWithTitle:", ns(title))
     }
     set(scaling, c"setAccessibilityLabel:", ns("Photo scaling"))
     set(scaling, c"selectItemAtIndex:", scaling_mode())
     set(panel, c"addSubview:", scaling)
-    let keys = ["NoFade", "NoWrap", "NoVideo", "FastSlides"]
-    let labels = ["Crossfade photos and videos", "Loop through folder", "Include videos when browsing", "Faster slideshow (2 seconds)"]
+    let keys = ["NoFade", "NoWrap", "NoVideo", "FastSlides", "NoTurn"]
+    let labels = ["Crossfade photos and videos", "Loop through folder", "Include videos when browsing", "Faster slideshow (2 seconds)", "Animate photo rotation"]
     let boxes: Vec<u64> = []
-    for i in 0..4u64 {
+    for i in 0..5u64 {
         let box = Native.three(Native.cls(c"NSButton"), Native.sel(c"checkboxWithTitle:target:action:"), ns(labels[i]), 0, 0)
-        let _ = Native.frame(box, Native.sel(c"setFrame:"), Rect { x: 0.0, y: 133.0 - i.to_f64() * 27.0, w: 290.0, h: 24.0 })
+        let _ = Native.frame(box, Native.sel(c"setFrame:"), Rect { x: 0.0, y: 160.0 - i.to_f64() * 27.0, w: 290.0, h: 24.0 })
         set(box, c"setState:", flag(disabled(keys[i]) == (i == 3)))
         set(panel, c"addSubview:", box)
         boxes.push(box)
@@ -37,7 +37,7 @@ priv fn settings() needs { Native } {
     if get(alert, c"runModal") == 1000 {
         let defaults = get(Native.cls(c"NSUserDefaults"), c"standardUserDefaults")
         let _ = Native.two(defaults, Native.sel(c"setInteger:forKey:"), get(scaling, c"indexOfSelectedItem"), ns("PhotoScaling"))
-        for i in 0..4u64 {
+        for i in 0..5u64 {
             let _ = Native.two(defaults, Native.sel(c"setBool:forKey:"), flag((get(boxes[i], c"state") == 1) == (i == 3)), ns(keys[i]))
         }
         zoom(5)
@@ -92,6 +92,9 @@ priv fn display(request: u64) needs { Native } {
     let _ = get(txn, c"begin")
     defer { let _ = get(txn, c"commit") }
     set(txn, c"setDisableActions:", 1)
+    let turning = ref_for("turnBytes") != 0
+    let angle = remaining_turn() + Native.number(ref_for("turnAngle"), Native.sel(c"doubleValue"))
+    cancel_turn()
     stop_fade()
     let movie = ref_for("visibleVideo")
     // The outgoing clip view keeps its own size, scroll origin and magnification.
@@ -106,7 +109,8 @@ priv fn display(request: u64) needs { Native } {
     set(ref_for("image"), c"setImage:", image)
     zoom(5)
     let _ = get(next, c"layoutSubtreeIfNeeded")
-    reveal(next, false, image != 0 && (previous != 0 || movie != 0))
+    reveal(next, false, !turning && image != 0 && (previous != 0 || movie != 0))
+    if turning && image != 0 { animate_turn(image, angle) }
     if image == 0 { set(ref_for("win"), c"setSubtitle:", ns("Cannot open file")) }
 }
 
@@ -183,6 +187,7 @@ pub fn complete(_target: u64, _cmd: u64, req: u64) needs { Native } {
 }
 
 priv fn show(path: u64) needs { Native, Video } {
+    cancel_turn()
     let win = ref_for("win")
     let movie = is_movie(text_of(path))
     let leaving_video = ref_for("video") != 0
@@ -240,6 +245,7 @@ priv fn slide(stop: bool) needs { Native } {
 }
 
 pub fn empty_view() needs { Native } {
+    cancel_turn()
     stop_fade()
     cancel_refinement()
     for queue in ["scan", "load", "prefetch"] {
@@ -290,6 +296,7 @@ priv fn advance(tag: u64, auto: bool) needs { Native, Video } {
 @c_fn("pv_action")
 pub fn action(_target: u64, _cmd: u64, sender: u64) needs { Native, Video, Rotation, Trash, ZoomRuntime, DefaultsRuntime } {
     if sender == 0 { start(ref_for("incoming")); return }
+    if sender == ref_for("turnTimer") { finish_turn(); return }
     if sender == ref_for("readyTimer") { check_video(); return }
     if sender == ref_for("fadeTimer") { release_spare(); return }
     if sender == ref_for("timer") { advance(2, true); return }

@@ -1,0 +1,136 @@
+namespace viewer
+
+const QUARTER_TURN: f64 = 1.5707963267948966
+
+// CATransform3D, in Core Animation's column order.
+@repr(C)
+pub struct TurnTransform {
+    a: f64, b: f64, c: f64, d: f64,
+    e: f64, f: f64, g: f64, h: f64,
+    i: f64, j: f64, k: f64, l: f64,
+    m: f64, n: f64, o: f64, p: f64
+}
+
+priv fn reload_turn(path: u64, bytes: u64, clockwise: bool) needs { Native } {
+    // Invalidate pre-save loads and prefetches without losing folder navigation.
+    put("session", get(get(Native.cls(c"NSObject"), c"new"), c"autorelease"))
+    for key in ["load", "prefetch", "scan"] {
+        let _ = get(ref_for(key), c"cancelAllOperations")
+    }
+    cancel_refinement()
+    set(ref_for("cache"), c"removeObjectForKey:", path)
+    put("displayed", 0)
+    put("turnBytes", bytes)
+    let pending = Native.number(ref_for("turnAngle"), Native.sel(c"doubleValue"))
+    let delta = if clockwise { QUARTER_TURN } else { -QUARTER_TURN }
+    put("turnAngle", toolbar_value(pending + delta))
+    schedule("load", path)
+    if ref_for("files") == 0 { schedule("scan", path) }
+}
+
+priv fn finish_turn() needs { Native } {
+    let layer = ref_for("turnLayer")
+    if layer == 0 { return }
+    let _ = get(ref_for("turnTimer"), c"invalidate")
+    let _ = get(layer, c"removeFromSuperlayer")
+    let _ = get(ref_for("turnOverlay"), c"removeFromSuperview")
+    put("turnOverlay", 0)
+    Native.real(ref_for("image"), Native.sel(c"setAlphaValue:"), 1.0)
+    for key in ["turnLayer", "turnTimer", "turnStart", "turnDuration", "turnFrom"] { put(key, 0) }
+}
+
+priv fn cancel_turn() needs { Native } {
+    finish_turn()
+    put("turnBytes", 0)
+    put("turnAngle", 0)
+}
+
+priv fn turn_progress(t: f64) -> f64 {
+    1.0 - t * t * (3.0 - 2.0 * t)
+}
+
+priv fn remaining_turn() -> f64 needs { Native } {
+    if ref_for("turnLayer") == 0 { return 0.0 }
+    let elapsed = Native.now() - Native.number(ref_for("turnStart"), Native.sel(c"doubleValue"))
+    let duration = Native.number(ref_for("turnDuration"), Native.sel(c"doubleValue"))
+    let from = Native.number(ref_for("turnFrom"), Native.sel(c"doubleValue"))
+    from * turn_progress(std.num.clamp(elapsed / duration, 0.0, 1.0))
+}
+
+priv fn turn_matrix(size: Size, viewport: Size, angle: f64, mode: u64) -> TurnTransform needs { Native } {
+    let c = Native.cosine(angle)
+    let s = Native.sine(angle)
+    let ac = std.num.max(c, -c)
+    let abs_sin = std.num.max(s, -s)
+    let bounds = Size { w: size.w * ac + size.h * abs_sin, h: size.w * abs_sin + size.h * ac }
+    let scale = fit_scale(bounds, viewport, mode)
+    TurnTransform {
+        a: c * scale, b: s * scale, c: 0.0, d: 0.0,
+        e: -s * scale, f: c * scale, g: 0.0, h: 0.0,
+        i: 0.0, j: 0.0, k: 1.0, l: 0.0,
+        m: 0.0, n: 0.0, o: 0.0, p: 1.0
+    }
+}
+
+// Start the new bitmap at the old orientation. Only the temporary layer
+// rotates; the document underneath is already centered at its final fit.
+priv fn animate_turn(image: u64, angle: f64) needs { Native } {
+    let magnitude = std.num.max(angle, -angle)
+    if magnitude < 0.001 || disabled("NoTurn") ||
+        get(get(Native.cls(c"NSWorkspace"), c"sharedWorkspace"), c"accessibilityDisplayShouldReduceMotion") != 0 { return }
+    let scroll = ref_for("scroll")
+    let content = get(scroll, c"superview")
+    let rep = get(get(image, c"representations"), c"firstObject")
+    if content == 0 || send(rep, c"respondsToSelector:", Native.sel(c"CGImage")) == 0 { return }
+    let cg = get(rep, c"CGImage")
+    if cg == 0 { return }
+    let size = Native.size(image, Native.sel(c"size"))
+    let viewport = Native.size(scroll, Native.sel(c"contentSize"))
+    let layer = get(Native.cls(c"CALayer"), c"layer")
+    let _ = Native.frame(layer, Native.sel(c"setFrame:"), Rect { x: (viewport.w - size.w) / 2.0, y: (viewport.h - size.h) / 2.0, w: size.w, h: size.h })
+    set(layer, c"setContents:", cg)
+    set(layer, c"setMinificationFilter:", ns("trilinear"))
+    let values = get(Native.cls(c"NSMutableArray"), c"array")
+    let mode = scaling_mode()
+    let duration = std.num.clamp(0.24 * magnitude / QUARTER_TURN, 0.12, 0.42)
+    for i in 0..61u64 {
+        let rotation = angle * turn_progress(i.to_f64() / 60.0)
+        let matrix = turn_matrix(size, viewport, rotation, mode)
+        let value = Native.transform_value(Native.cls(c"NSValue"), Native.sel(c"valueWithCATransform3D:"), matrix)
+        set(values, c"addObject:", value)
+    }
+    let animation = send(Native.cls(c"CAKeyframeAnimation"), c"animationWithKeyPath:", ns("transform"))
+    set(animation, c"setValues:", values)
+    Native.real(animation, Native.sel(c"setDuration:"), duration)
+    set(animation, c"setRemovedOnCompletion:", 0)
+    set(animation, c"setFillMode:", ns("forwards"))
+    let overlay = make_view(c"NSView", Native.bounds(scroll, Native.sel(c"frame")))
+    set(overlay, c"setWantsLayer:", 1)
+    set(content, c"addSubview:", overlay)
+    put("turnOverlay", overlay)
+    set(get(overlay, c"layer"), c"addSublayer:", layer)
+    Native.real(ref_for("image"), Native.sel(c"setAlphaValue:"), 0.0)
+    let _ = Native.two(layer, Native.sel(c"addAnimation:forKey:"), animation, ns("turn"))
+    put("turnLayer", layer)
+    put("turnStart", toolbar_value(Native.now()))
+    put("turnDuration", toolbar_value(duration))
+    put("turnFrom", toolbar_value(angle))
+    put("turnTimer", Native.timer(Native.cls(c"NSTimer"), Native.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), duration + 0.02, ref_for("target"), Native.sel(c"viewerAction:"), 0, 0))
+}
+
+test "quarter turns fit all four corners and undo reverses the direction" {
+    provide { Native } {
+        let size = Size { w: 1400.0, h: 800.0 }
+        let viewport = Size { w: 960.0, h: 606.0 }
+        assert turn_progress(0.0) == 1.0
+        assert turn_progress(1.0) == 0.0
+        for i in 0..61u64 {
+            let angle = QUARTER_TURN * turn_progress(i.to_f64() / 60.0)
+            let right = turn_matrix(size, viewport, angle, 0)
+            let left = turn_matrix(size, viewport, -angle, 0)
+            assert right.b == -left.b && right.a == left.a
+            assert right.a * size.w + right.b * size.h <= viewport.w + 0.0001
+            assert right.b * size.w + right.a * size.h <= viewport.h + 0.0001
+        }
+    }
+}

@@ -53,6 +53,11 @@ crossfades skip the animation. If you press Trash, Rotate or Undo during a
 dissolve, the first press finishes revealing the selected file. Press again
 to apply the command.
 
+Saved rotations turn the photo in place over 240 ms and return to the
+preferred fit. Additional turns continue from the current angle. Undo turns
+back one step. Turn off **Animate photo rotation** in Settings for immediate
+updates. Reduce Motion also disables this animation.
+
 ## Default photo viewer
 
 Keep the app in a stable location such as Applications before choosing it as

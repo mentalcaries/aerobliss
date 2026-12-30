@@ -82,7 +82,10 @@ pub fn schedule(queue: str, path: u64) needs { Native } {
     store(req, "path", path)
     store(req, "kind", ns(queue))
     store(req, "session", ref_for("session"))
-    if queue == "load" { put("pending", req) }
+    if queue == "load" {
+        store(req, "bytes", ref_for("turnBytes"))
+        put("pending", req)
+    }
     if queue == "refine" {
         let photo = ref_for("displayed")
         store(req, "bytes", lookup(photo, "bytes"))

@@ -78,6 +78,7 @@ priv fn center_zoom(scroll: u64, size: Size, scale: f64) needs { Native } {
 }
 
 pub fn zoom(tag: u64) needs { Native } {
+    finish_turn()
     let scroll = ref_for("scroll")
     let image = ref_for("image")
     let bitmap = get(image, c"image")
@@ -161,6 +162,7 @@ pub fn zoom_resize(_target: u64, _cmd: u64, notification: u64) needs { Native } 
 
 @c_fn("pv_zoom_magnify")
 pub fn zoom_live_magnify(_target: u64, _cmd: u64, _notification: u64) needs { Native } {
+    finish_turn()
     put("zoomMode", boxed(4))
     sync_slider(ref_for("scroll"))
     refine_for_zoom()
@@ -168,6 +170,7 @@ pub fn zoom_live_magnify(_target: u64, _cmd: u64, _notification: u64) needs { Na
 
 @c_fn("pv_zoom_slider")
 pub fn zoom_slider_changed(_target: u64, _cmd: u64, slider: u64) needs { Native } {
+    finish_turn()
     let scroll = ref_for("scroll")
     put("zoomMode", boxed(4))
     Native.real(scroll, Native.sel(c"setMagnification:"), Native.number(slider, Native.sel(c"doubleValue")).exp2())
