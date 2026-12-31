@@ -12,4 +12,4 @@ For the next release, check the public assets signed out and compare the DMG wit
 
 ## Assets
 
-The icon and edited Castara and Pigeon Point photographs are reserved for AeroBliss. The other photographs are cropped from the app screenshots; see the repository README for credits. The interactive viewer demonstrates the Modern layout. Zoom and rotation affect the current preview only.
+The icon and edited Paramin, Castara and Pigeon Point photographs are reserved for AeroBliss. The other photographs are cropped from the app screenshots; see the repository README for credits. The interactive viewer demonstrates the Modern layout. Zoom and rotation affect the current preview only.
