@@ -8,7 +8,7 @@ The classic Windows picture viewers inspired the way you browse. The name pays t
 
 ## Installing the beta
 
-Open `AeroBliss-0.1.0-beta.1.dmg`, double-click **AeroBliss**, then choose **Install AeroBliss**. The optional cleanup checkbox lets you eject the installer and, for a verified download, move the DMG to the Trash. You can also drag the app into **Applications** in Finder.
+Open [AeroBliss-0.1.0-beta.2.dmg](https://github.com/mentalcaries/aerobliss/releases/download/v0.1.0-beta.2/AeroBliss-0.1.0-beta.2.dmg) and drag **AeroBliss** onto **Applications**. Eject the disk image, then open AeroBliss from Applications.
 
 **This beta is ad-hoc signed and has not been notarized by Apple.** macOS may block the first launch. See the [installation guide](docs/installation.md) for checksum verification and Apple’s guidance.
 
@@ -80,7 +80,9 @@ make app
 open build/AeroBliss.app
 ```
 
-The Makefile uses `~/.blood/bin/blood` by default. To package the app, run `make release`. It creates the DMG and checksum in `dist/` without publishing them. Packaging needs Python 3 with `venv` and `pip`. The first run downloads the pinned packaging tools from PyPI into `~/Library/Caches/AeroBliss/`.
+`make app` builds **AeroBliss Dev** (`com.mentalcaries.aerobliss.dev`) with separate preferences and no automatic file-handler ranking. The development copy can be opened directly for testing.
+
+The Makefile uses `~/.blood/bin/blood` by default. To package the app, run `make release`. It stages the release identity (`com.mentalcaries.aerobliss`) in a temporary directory and creates the DMG and checksum in `dist/` without publishing them. Packaging needs Python 3 with `venv` and `pip`. The first run downloads the pinned packaging tools from PyPI into `~/Library/Caches/AeroBliss/`.
 
 Run `blood check`, `blood lint` and `blood test --engine native` in a logged-in macOS session. With FFmpeg installed, `make sample` creates a short video for testing playback.
 

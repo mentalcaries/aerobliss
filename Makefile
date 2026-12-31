@@ -18,7 +18,10 @@ app:
 	cp art/castara.jpeg art/pigeon-point.jpeg art/paramin-*-view.jpeg art/*-welcome.jpg "$(APP)/Contents/Resources/"
 	cp art/classic-preview.jpg art/modern-preview.jpg "$(APP)/Contents/Resources/"
 	cp LICENSE "$(APP)/Contents/Resources/LICENSE"
-	cp Info.plist "$(APP)/Contents/Info.plist"
+	plutil -replace CFBundleIdentifier -string com.mentalcaries.aerobliss.dev -o "$(APP)/Contents/Info.plist" Info.plist
+	plutil -replace CFBundleDisplayName -string "AeroBliss Dev" "$(APP)/Contents/Info.plist"
+	plutil -replace CFBundleDocumentTypes.0.LSHandlerRank -string None "$(APP)/Contents/Info.plist"
+	plutil -replace CFBundleDocumentTypes.1.LSHandlerRank -string None "$(APP)/Contents/Info.plist"
 	$(BLOOD) build -o "$(EXECUTABLE)"
 	codesign --force --deep --sign - "$(APP)"
 
@@ -32,7 +35,13 @@ release: app $(DMG_TOOLS)/.installed
 	test -n "$(VERSION)"
 	codesign --verify --deep --strict "$(APP)"
 	mkdir -p dist
-	"$(DMG_TOOLS)/bin/dmgbuild" -s packaging/dmg.py -D app="$(APP)" "$(APP_NAME)" "dist/$(DMG)"
+	@set -eu; stage=$$(mktemp -d "$${TMPDIR:-/tmp}/aerobliss-release.XXXXXXXX"); \
+	trap 'rm -rf "$$stage"' EXIT; \
+	bundle="$$stage/$(APP_NAME).app"; \
+	ditto "$(APP)" "$$bundle"; \
+	cp Info.plist "$$bundle/Contents/Info.plist"; \
+	codesign --force --deep --sign - "$$bundle"; \
+	"$(DMG_TOOLS)/bin/dmgbuild" -s packaging/dmg.py -D app="$$bundle" "$(APP_NAME)" "dist/$(DMG)"
 	hdiutil verify "dist/$(DMG)"
 	sh packaging/verify.sh "dist/$(DMG)" "$(APP_NAME)"
 	cd dist && shasum -a 256 "$(DMG)" > SHA256SUMS.txt
@@ -52,7 +61,9 @@ sample:
 # Optional distribution signing: make sign-developer-id IDENTITY="Developer ID Application: ..."
 sign-developer-id: app
 	@test -n "$(IDENTITY)" || (echo 'Set IDENTITY to your Developer ID Application signing identity' >&2; exit 1)
-	codesign --force --deep --options runtime --timestamp --sign "$(IDENTITY)" "$(APP)"
+	ditto "$(APP)" "dist/$(APP_NAME).app"
+	cp Info.plist "dist/$(APP_NAME).app/Contents/Info.plist"
+	codesign --force --deep --options runtime --timestamp --sign "$(IDENTITY)" "dist/$(APP_NAME).app"
 
 clean:
 	rm -rf build

@@ -4,9 +4,6 @@ namespace viewer
 pub struct Rect { x: f64, y: f64, w: f64, h: f64 }
 
 pub extern service Native {
-    fn install_uid() -> u32 = "getuid"
-    fn install_lock(fd: i32, flags: i32) -> i32 = "flock"
-    fn install_rename(from: std.ffi.CStr, to: std.ffi.CStr, flags: u32) -> i32 = "renamex_np"
     fn finder_open(path: std.ffi.CStr, flags: i32) -> i32 = "open"
     fn finder_open_at(dir: i32, name: std.ffi.CStr, flags: i32) -> i32 = "openat"
     fn finder_stat(fd: i32, @ptr mut words: [u64]) -> i32 = "fstat"

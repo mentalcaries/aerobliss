@@ -18,7 +18,10 @@ priv fn external_controls(path: u64) needs { Native } {
 
 @c_fn("pv_editor_error")
 pub fn editor_error(_target: u64, _cmd: u64, error: u64) needs { Native } {
-    installer_notice("Couldn’t open the editor", text_of(get(error, c"localizedDescription")))
+    let alert = get(get(Native.cls(c"NSAlert"), c"new"), c"autorelease")
+    set(alert, c"setMessageText:", ns("Couldn’t open the editor"))
+    set(alert, c"setInformativeText:", get(error, c"localizedDescription"))
+    let _ = get(alert, c"runModal")
 }
 
 @c_fn("pv_editor_completion")
