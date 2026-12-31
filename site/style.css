@@ -221,14 +221,51 @@ button:active { transform: scale(.93) }
 .eras .aero::before { top: 0; width: 19px; background: linear-gradient(#fa9f90, #b82b15) }
 h2 { font-size: clamp(28px, 3vw, 38px); letter-spacing: -.045em; line-height: 1.15 }
 .story p { font-size: 19px; color: #45566b; margin: auto; max-width: 500px }
+@font-face {
+  font-family: "Public Sans";
+  src: url(assets/fonts/public-sans-latin-400-normal.woff2) format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Public Sans";
+  font-weight: 700;
+  src: url(assets/fonts/public-sans-latin-700-normal.woff2) format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url(assets/fonts/ibm-plex-mono-latin-400-normal.woff2) format("woff2");
+  font-display: swap;
+}
 footer {
-  color: #465970;
-  font-size: 14px;
-  padding-block: 30px;
-  justify-content: center;
-  border-top: 1px solid #dbe3ed;
+  background: #eaf5f2;
+  color: #001d44;
+  font: 14px "Public Sans", sans-serif;
+  justify-content: space-between;
+  min-height: 72px;
+  padding-inline: max(clamp(36px, 4.17vw, 60px), (100% - 1320px) / 2);
+  gap: 20px;
+  flex-wrap: wrap;
+}
+footer a { text-decoration: none }
+footer a:hover { text-decoration: underline; text-underline-offset: 4px }
+.studio {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -.8px;
+  white-space: nowrap;
+}
+.studio img { display: block; width: 102px; height: auto }
+.copyright { font: 12px "IBM Plex Mono", monospace; text-transform: uppercase }
+@media (max-width: 1100px) {
+  .copyright { display: none }
 }
 @media (max-width: 1050px) {
+  .studio { gap: 9px; font-size: 20px }
+  .studio img { width: 84px }
   .wrap { width: 90% }
   .hero { gap: 4%; grid-template-columns: 42fr 54fr }
   .sky::before { top: 45% }
@@ -242,6 +279,15 @@ footer {
   .viewer { width: min(100%, 590px); margin: auto }
   .sky::before { top: 45%; mask-image: linear-gradient(transparent, black 70%) }
   .story { padding-block: 48px }
+}
+@media (max-width: 699px) {
+  footer { padding-inline: 20px; min-height: 82px; gap: 6px; font-size: 12px }
+  .studio { gap: 7px; font-size: 17px }
+  .studio img { width: 66px }
+}
+@media (max-width: 360px) {
+  .studio { font-size: 15px }
+  .studio img { width: 52px }
 }
 @media (max-width: 540px) {
   .controls:not([hidden]) { bottom: 10px }
