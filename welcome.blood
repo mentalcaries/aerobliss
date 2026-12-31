@@ -23,12 +23,17 @@ pub fn focus_mask(button: u64, _cmd: u64) needs { Native, LandingRuntime } {
     let _ = get(path, c"fill")
 }
 
-priv fn landscape_name(castara: bool) -> str {
-    if castara { "castara" } else { "pigeon-point" }
+priv fn landscape_name(index: u64) -> str {
+    match index % 4 {
+        0 => "pigeon-point"
+        1 => "paramin-hills-view"
+        2 => "castara"
+        _ => "paramin-sunset-view"
+    }
 }
 
 priv fn landscape(welcome: bool) -> u64 needs { Native } {
-    let name = landscape_name(ref_for("castara") != 0)
+    let name = landscape_name(get(ref_for("landscapeIndex"), c"unsignedLongLongValue"))
     let bundle = get(Native.cls(c"NSBundle"), c"mainBundle")
     let file = Native.two(bundle, Native.sel(c"pathForResource:ofType:"), ns(if welcome { "$name-welcome" } else { name }), ns(if welcome { "jpg" } else { "jpeg" }))
     if file == 0 { return 0 }
@@ -96,10 +101,9 @@ priv fn show_welcome() needs { Native } {
     let colors = Native.cls(c"NSColor")
     set(win, c"setBackgroundColor:", get(colors, c"whiteColor"))
     let content = get(win, c"contentView")
-    let hero = make_view(c"NSImageView", Rect { x: 0.0, y: 318.0, w: 600.0, h: 332.0 })
-    set(hero, c"setImageScaling:", 1)
-    set(hero, c"setImage:", landscape(true))
+    let hero = make_view(c"NSView", Rect { x: 0.0, y: 318.0, w: 600.0, h: 332.0 })
     set(content, c"addSubview:", hero)
+    start_landscape(hero, true)
     brand_icon(content, 319.0)
     brand_label(content, "Welcome to AeroBliss", 278.0, 29.0, true, get(colors, c"labelColor"))
     brand_label(content, "Make AeroBliss your default photo viewer", 231.0, 16.0, false, get(colors, c"darkGrayColor"))
@@ -113,6 +117,7 @@ priv fn show_welcome() needs { Native } {
 priv fn finish_welcome() needs { Native } {
     if ref_for("welcome") == 0 { return }
     store(get(Native.cls(c"NSUserDefaults"), c"standardUserDefaults"), "WelcomeComplete", boxed(1))
+    stop_landscape()
     show_landing()
     set(ref_for("win"), c"makeKeyAndOrderFront:", 0)
     set(ref_for("welcome"), c"orderOut:", 0)
@@ -137,8 +142,9 @@ pub fn launched(_delegate: u64, _cmd: u64, _note: u64) needs { Native, LandingRu
     assert Native.method(cls, Native.sel(c"draggingEntered:"), LandingRuntime.enter_ptr().raw(), c"Q@:@")
     assert Native.method(cls, Native.sel(c"performDragOperation:"), LandingRuntime.drop_ptr().raw(), c"B@:@")
     Native.register(cls)
+    put("landscapeIndex", boxed(LandingRuntime.random(4).to_u64()))
     if ref_for("path") != 0 { return }
-    put("castara", if LandingRuntime.random(2) == 1 { boxed(1) } else { 0 })
+    if installer_start() { set(app(), c"terminate:", 0); return }
     if !disabled("WelcomeComplete") { show_welcome(); return }
     show_landing()
     set(ref_for("win"), c"makeKeyAndOrderFront:", 0)
@@ -167,19 +173,32 @@ pub fn drop_file(_view: u64, _cmd: u64, info: u64) -> bool needs { Native } {
     true
 }
 
+priv fn start_landscape(view: u64, welcome: bool) needs { Native } {
+    set(view, c"setWantsLayer:", 1)
+    let photo = get(Native.cls(c"CALayer"), c"layer")
+    let _ = Native.frame(photo, Native.sel(c"setFrame:"), Native.bounds(view, Native.sel(c"bounds")))
+    set(photo, c"setAutoresizingMask:", 18)
+    set(photo, c"setContentsGravity:", ns("resizeAspectFill"))
+    set(photo, c"setMasksToBounds:", 1)
+    let color = if welcome { c"whiteColor" } else { c"blackColor" }
+    set(get(view, c"layer"), c"setBackgroundColor:", get(get(Native.cls(c"NSColor"), color), c"CGColor"))
+    set(get(view, c"layer"), c"addSublayer:", photo)
+    put("landscape", photo)
+    paint_landscape(welcome, false)
+    put("landscapeTimer", action_timer(if welcome { 15.0 } else { 20.0 }, true))
+}
+
+priv fn stop_landscape() needs { Native } {
+    let _ = get(ref_for("landscapeTimer"), c"invalidate")
+    put("landscapeTimer", 0)
+    put("landscape", 0)
+}
+
 priv fn landing_view(frame: Rect) -> u64 needs { Native } {
     let view = make_view(c"PVLanding", frame)
     set(view, c"registerForDraggedTypes:", send(Native.cls(c"NSArray"), c"arrayWithObject:", ns("public.file-url")))
     set(view, c"setAutoresizingMask:", 18)
-    set(view, c"setWantsLayer:", 1)
-    let photo = get(Native.cls(c"CALayer"), c"layer")
-    let _ = Native.frame(photo, Native.sel(c"setFrame:"), frame)
-    set(photo, c"setAutoresizingMask:", 18)
-    set(photo, c"setContentsGravity:", ns("resizeAspectFill"))
-    set(photo, c"setMasksToBounds:", 1)
-    set(get(view, c"layer"), c"setBackgroundColor:", get(get(Native.cls(c"NSColor"), c"blackColor"), c"CGColor"))
-    set(get(view, c"layer"), c"addSublayer:", photo)
-    put("landscape", photo)
+    start_landscape(view, false)
     let center = frame.h / 2.0
     let white = get(Native.cls(c"NSColor"), c"whiteColor")
     brand_icon(view, center + 9.0)
@@ -189,9 +208,10 @@ priv fn landing_view(frame: Rect) -> u64 needs { Native } {
     view
 }
 
-priv fn paint_landscape(fade: bool) needs { Native } {
+priv fn paint_landscape(welcome: bool, fade: bool) needs { Native } {
     let layer = ref_for("landscape")
-    let image = Native.three(landscape(false), Native.sel(c"CGImageForProposedRect:context:hints:"), 0, 0, 0)
+    let image = Native.three(landscape(welcome), Native.sel(c"CGImageForProposedRect:context:hints:"), 0, 0, 0)
+    if image == 0 { return }
     let txn = Native.cls(c"CATransaction")
     let _ = get(txn, c"begin")
     set(txn, c"setDisableActions:", 1)
@@ -202,14 +222,17 @@ priv fn paint_landscape(fade: bool) needs { Native } {
         let _ = Native.two(layer, Native.sel(c"addAnimation:forKey:"), transition, ns("transition"))
     }
     set(layer, c"setContents:", image)
-    Native.opacity(layer, Native.sel(c"setOpacity:"), 0.54)
+    Native.opacity(layer, Native.sel(c"setOpacity:"), if welcome { 1.0 } else { 0.54 })
     let _ = get(txn, c"commit")
 }
 
 priv fn change_landscape() needs { Native } {
-    if ref_for("landing") == 0 || reduce_motion() || get(ref_for("win"), c"occlusionState") & 2 == 0 { return }
-    put("castara", if ref_for("castara") == 0 { boxed(1) } else { 0 })
-    paint_landscape(!disabled("NoFade"))
+    let welcome = ref_for("welcome") != 0
+    let window = if welcome { ref_for("welcome") } else { ref_for("win") }
+    if ref_for("landscape") == 0 || reduce_motion() || get(window, c"occlusionState") & 2 == 0 { return }
+    let index = get(ref_for("landscapeIndex"), c"unsignedLongLongValue")
+    put("landscapeIndex", boxed((index + 1) % 4))
+    paint_landscape(welcome, !disabled("NoFade"))
 }
 
 priv fn show_landing() needs { Native } {
@@ -219,8 +242,6 @@ priv fn show_landing() needs { Native } {
     let view = landing_view(Native.bounds(content, Native.sel(c"bounds")))
     put("landing", view)
     set(content, c"addSubview:", view)
-    paint_landscape(false)
-    put("landscapeTimer", action_timer(20.0, true))
 }
 
 priv fn hide_landing() needs { Native } {
@@ -228,7 +249,16 @@ priv fn hide_landing() needs { Native } {
         set(ref_for("welcome"), c"orderOut:", 0)
         put("welcome", 0)
     }
-    let _ = get(ref_for("landscapeTimer"), c"invalidate")
+    stop_landscape()
     let _ = get(ref_for("landing"), c"removeFromSuperview")
-    for key in ["landscapeTimer", "landscape", "landing"] { put(key, 0) }
+    put("landing", 0)
+}
+
+test "each landscape appears once per cycle from every starting point" {
+    for start in 0..4u64 {
+        for i in 1..4u64 {
+            assert landscape_name(start) != landscape_name(start + i)
+        }
+        assert landscape_name(start) == landscape_name(start + 4)
+    }
 }

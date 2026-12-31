@@ -140,6 +140,15 @@ pub fn defaults_select(_target: u64, _cmd: u64, button: u64) needs { Native } {
         let _ = get(app(), c"stopModal")
         return
     }
+    if button == ref_for("defaultsSwitch") {
+        let raw = ref_for("defaultsRows") == ref_for("standardRows")
+        set(ref_for("standardPanel"), c"setHidden:", flag(raw))
+        set(ref_for("rawPanel"), c"setHidden:", flag(!raw))
+        put("defaultsRows", if raw { ref_for("rawRows") } else { ref_for("standardRows") })
+        set(button, c"setTitle:", ns(if raw { "Standard Images" } else { "Camera RAW" }))
+        refresh_defaults("")
+        return
+    }
     refresh_defaults("")
     let queue = format_queue(ref_for("defaultsRows"), button, ref_for("defaultsAll"))
     if get(queue, c"count") == 0 { return }
@@ -191,8 +200,10 @@ priv fn refresh_defaults(status: str) needs { Native } {
         set(state, c"setStringValue:", ns(if row == pending { "Waiting…" } else if kind == 0 { "—" } else { "✓ Default" }))
     }
     let all = ref_for("defaultsAll")
+    set(ref_for("defaultsSwitch"), c"setEnabled:", flag(pending == 0))
     set(all, c"setEnabled:", flag(count > 0 && pending == 0))
-    set(all, c"setTitle:", ns("Set All ($count)"))
+    let title = if rows == ref_for("rawRows") { "Set All RAW" } else { "Set All" }
+    set(all, c"setTitle:", ns("$title ($count)"))
     set(ref_for("defaultsDone"), c"setEnabled:", flag(pending == 0))
     let summary = if count == 0 { "No remaining formats to change." } else if count == 1 {
         "Set All may prompt once."
@@ -234,13 +245,19 @@ priv fn add_format(view: u64, rows: u64, name: str, description: str, identifier
     set(rows, c"addObject:", row)
 }
 
-priv fn defaults_panel(view: u64) needs { Native } {
-    let _ = format_label(view, "Choose which images open in AeroBliss from Finder.", 24.0, 500.0, 655.0, true)
+priv fn defaults_panel(root: u64) needs { Native } {
+    let _ = format_label(root, "Choose which images open in AeroBliss from Finder.", 24.0, 500.0, 490.0, true)
+    put("defaultsSwitch", format_button(root, "Camera RAW", 535.0, 493.0, 144.0))
+    let view = root
     let note = format_label(view, "macOS may ask once per format. Choosing Keep stops the remaining requests.", 24.0, 478.0, 655.0, false)
     set(note, c"setTextColor:", get(Native.cls(c"NSColor"), c"secondaryLabelColor"))
     let _ = format_label(view, "Format", 26.0, 436.0, 98.0, true)
     let _ = format_label(view, "Description", 130.0, 436.0, 237.0, true)
     let _ = format_label(view, "Opens with", 375.0, 436.0, 150.0, true)
+    let frame = Rect { x: 0.0, y: 0.0, w: 700.0, h: 433.0 }
+    view = make_view(c"NSView", frame)
+    set(root, c"addSubview:", view)
+    put("standardPanel", view)
     let rows = get(Native.cls(c"NSMutableArray"), c"array")
     add_format(view, rows, "JPG / JPEG", "Camera photos and web images", "public.jpeg")
     add_format(view, rows, "PNG", "Screenshots and graphics", "public.png")
@@ -252,6 +269,20 @@ priv fn defaults_panel(view: u64) needs { Native } {
     add_format(view, rows, "WebP", "Compressed web images", "org.webmproject.webp")
     add_format(view, rows, "AVIF", "High-quality web photos", "public.avif")
     put("defaultsRows", rows)
+    put("standardRows", rows)
+    let raw = get(Native.cls(c"NSMutableArray"), c"array")
+    let panel = make_view(c"NSView", frame)
+    set(panel, c"setHidden:", 1)
+    set(root, c"addSubview:", panel)
+    put("rawPanel", panel)
+    put("rawRows", raw)
+    let brands = ["Canon", "Canon", "Nikon", "Nikon", "Sony", "Fujifilm", "Olympus", "Panasonic", "Digital Negative / ProRAW"]
+    let formats = ["CR2", "CR3", "NEF", "NRW", "ARW", "RAF", "ORF", "RW2", "DNG"]
+    for i in 0..formats.len() {
+        let ext = formats[i]
+        add_format(panel, raw, ext, brands[i], raw_type("photo.$ext"))
+    }
+    view = root
     put("defaultsStatus", format_label(view, "", 24.0, 30.0, 400.0, false))
     put("defaultsAll", format_button(view, "Set All", 435.0, 24.0, 136.0))
     let done = format_button(view, "Done", 577.0, 24.0, 101.0)
@@ -279,7 +310,7 @@ pub fn default_settings() needs { Native, DefaultsRuntime } {
 }
 
 priv fn clear_defaults_panel() needs { Native } {
-    for key in ["defaultsRows", "defaultsStatus", "defaultsAll", "defaultsDone"] { put(key, 0) }
+    for key in ["defaultsRows", "defaultsStatus", "defaultsAll", "defaultsDone", "defaultsSwitch", "standardPanel", "rawPanel", "rawRows", "standardRows"] { put(key, 0) }
 }
 
 test "default viewer offers only images and stops a batch on Keep" {
@@ -293,6 +324,16 @@ test "default viewer offers only images and stops a batch on Keep" {
         let rows = ref_for("defaultsRows")
         let all = ref_for("defaultsAll")
         assert get(rows, c"count") == 9
+        defaults_select(0, 0, ref_for("defaultsSwitch"))
+        assert get(ref_for("defaultsRows"), c"count") == 9
+        assert ref_for("defaultsRows") != rows
+        for i in 0..9u64 {
+            let raw = send(ref_for("defaultsRows"), c"objectAtIndex:", i)
+            let kind = lookup(raw, "type")
+            assert send(kind, c"conformsToType:", send(Native.cls(c"UTType"), c"typeWithIdentifier:", ns("public.camera-raw-image"))) != 0
+        }
+        defaults_select(0, 0, ref_for("defaultsSwitch"))
+        assert ref_for("defaultsRows") == rows
         for i in 0..9u64 {
             let row = send(rows, c"objectAtIndex:", i)
             let type = lookup(row, "type")

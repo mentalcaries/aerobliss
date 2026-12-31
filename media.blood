@@ -40,9 +40,13 @@ priv fn decode(path: u64, request: u64) -> u64 needs { Native, Lanczos } {
     }
     // Keep the exact encoded bytes with the preview for safe editing, even
     // when another application replaces a file already in the cache.
+    let hint = raw_type(text_of(path))
+    let raw = !hint.is_empty()
+    let options = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+    if raw { store(options, "kCGImageSourceTypeIdentifierHint", ns(hint)) }
     let data = lookup(request, "bytes")
     if data == 0 { data = send(Native.cls(c"NSData"), c"dataWithContentsOfFile:", path) }
-    let source = if data == 0 { 0 } else { Native.source(data, 0) }
+    let source = if data == 0 { 0 } else { Native.source(data, options) }
     if source == 0 { return 0 }
     defer Native.release(source)
     store(request, "bytes", data)
@@ -60,10 +64,24 @@ priv fn decode(path: u64, request: u64) -> u64 needs { Native, Lanczos } {
     }
     let opts = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
     let yes = send(Native.cls(c"NSNumber"), c"numberWithBool:", 1)
-    store(opts, "kCGImageSourceCreateThumbnailFromImageAlways", yes)
     store(opts, "kCGImageSourceCreateThumbnailWithTransform", yes)
     store(opts, "kCGImageSourceShouldCacheImmediately", yes)
-    store(opts, "kCGImageSourceThumbnailMaxPixelSize", boxed(if variant == "detail" { 8192 } else { 3840 }))
+    let limit = if variant == "detail" { if raw { 6144u64 } else { 8192u64 } } else { 3840u64 }
+    store(opts, "kCGImageSourceThumbnailMaxPixelSize", boxed(limit))
+    if raw && variant.is_empty() {
+        // With both creation flags unset, ImageIO only looks for embedded previews.
+        let preview = Native.thumbnail(source, 0, opts)
+        if preview != 0 {
+            defer Native.release(preview)
+            let image = bitmap_image(preview)
+            if image != 0 {
+                store(request, "embedded", yes)
+                return image
+            }
+        }
+        if text_of(lookup(request, "kind")) == "prefetch" { return 0 }
+    }
+    store(opts, "kCGImageSourceCreateThumbnailFromImageAlways", yes)
     let cg = Native.thumbnail(source, 0, opts)
     if cg == 0 { return 0 }
     defer Native.release(cg)
@@ -125,13 +143,18 @@ priv fn refine_for_zoom() needs { Native } {
     let edge = get(lookup(photo, "longEdge"), c"unsignedLongLongValue")
     let preview = get(lookup(photo, "previewEdge"), c"unsignedLongLongValue")
     let scale = Native.number(ref_for("scroll"), Native.sel(c"magnification"))
-    let variant = if edge > preview && edge.to_f64() * scale > preview.to_f64() + 1.0 {
+    let embedded = lookup(photo, "embedded") != 0
+    let variant = if edge > preview && edge.to_f64() * scale > preview.to_f64() + 1.0 &&
+        (!embedded || edge.to_f64() * scale > 3840.0) {
         "detail"
+    } else if embedded {
+        "rendered"
     } else if scaling_mode() == 1 && scale > 1.001 && edge > 0 && edge <= 3840 {
         "smart"
     } else { "image" }
     let image = lookup(photo, variant)
     if image == 0 {
+        if lookup(photo, "failed_$variant") != 0 { return }
         if ref_for("refinement") != 0 && text_of(ref_for("variant")) == variant { return }
         cancel_refinement()
         put("variant", ns(variant))
@@ -147,11 +170,44 @@ priv fn finish_refinement(req: u64) needs { Native } {
     if req != ref_for("refinement") || lookup(req, "owner") != photo { return }
     put("refinement", 0)
     let image = lookup(req, "image")
-    if image == 0 { return }
+    if image == 0 {
+        let variant = text_of(lookup(req, "variant"))
+        store(photo, "failed_$variant", boxed(1))
+        return
+    }
     let size = Native.size(image, Native.sel(c"size"))
-    Native.set_size(image, Native.sel(c"setSize:"), Native.size(lookup(photo, "image"), Native.sel(c"size")))
-    store(photo, text_of(lookup(req, "variant")), image)
+    let old = Native.size(lookup(photo, "image"), Native.sel(c"size"))
+    let variant = text_of(lookup(req, "variant"))
+    let raw = variant == "rendered" || (variant == "detail" && !raw_type(text_of(lookup(photo, "path"))).is_empty())
+    let logical = if raw { raw_geometry(old, size) } else { old }
+    Native.set_size(image, Native.sel(c"setSize:"), logical)
+    if raw {
+        set(photo, c"removeObjectForKey:", ns("embedded"))
+        // Detail is the final capped raster. Do not request it again at higher zoom.
+        store(photo, "previewEdge", if variant == "detail" { lookup(photo, "longEdge") } else { boxed(std.num.max(size.w, size.h).to_u64()) })
+        store(photo, "image", image)
+    } else {
+        store(photo, variant, image)
+    }
     let cost = get(lookup(photo, "cost"), c"unsignedLongLongValue") + (size.w * size.h * 4.0).to_u64()
+    store(photo, "cost", boxed(cost))
     let _ = Native.three(ref_for("cache"), Native.sel(c"setObject:forKey:cost:"), photo, lookup(photo, "path"), cost)
+    if logical.w != old.w || logical.h != old.h {
+        let scroll = ref_for("scroll")
+        let focus = photo_focus(scroll, old)
+        let scale = Native.number(scroll, Native.sel(c"magnification"))
+        let mode = get(ref_for("zoomMode"), c"unsignedLongLongValue")
+        set(ref_for("image"), c"setImage:", image)
+        if mode == 0 || mode == 5 { zoom(5) }
+        else if mode == 7 { zoom(7) }
+        else { restore_focus(scroll, logical, scale, focus) }
+        return
+    }
     refine_for_zoom()
+}
+
+// Camera JPEGs may use a different aspect ratio from the developed sensor crop.
+priv fn raw_geometry(old: Size, raster: Size) -> Size {
+    let ratio = std.num.max(old.w, old.h) / std.num.max(raster.w, raster.h)
+    Size { w: raster.w * ratio, h: raster.h * ratio }
 }

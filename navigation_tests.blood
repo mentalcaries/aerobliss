@@ -169,12 +169,24 @@ test "AppKit right arrow reaches the viewer and updates selection" {
         assert ref_for("retiringVideo") == 0
         assert get(ref_for("image"), c"image") == landscape
         // Launch with a Finder selection, then return to an empty folder.
+        put("landscapeIndex", 0)
         launched(0, 0, 0)
+        assert ref_for("landscapeIndex") != 0
+        assert get(ref_for("landscapeIndex"), c"unsignedLongLongValue") < 4
         assert ref_for("welcome") == 0 && ref_for("landing") == 0
         empty_view()
         assert ref_for("landing") != 0 && ref_for("landscapeTimer") != 0
         assert get(strip, c"isHidden") != 0 && get(ref_for("scroll"), c"isHidden") != 0
+        open_file("/camera.NEF")
+        for tag in [8u64, 9, 22] {
+            assert get(ref_for("editButton$tag"), c"isEnabled") == 0
+            assert get(ref_for("editMenu$tag"), c"isEnabled") == 0
+        }
         open_file("/a.jpg")
+        for tag in [8u64, 9, 22] {
+            assert get(ref_for("editButton$tag"), c"isEnabled") != 0
+            assert get(ref_for("editMenu$tag"), c"isEnabled") != 0
+        }
         assert ref_for("landing") == 0 && ref_for("landscapeTimer") == 0
         assert get(strip, c"isHidden") == 0
     }

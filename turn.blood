@@ -73,12 +73,17 @@ priv fn restore_turn_view(turn: TurnView, image: u64) needs { Native } {
     if turn.mode == 0 || turn.mode == 5 { zoom(5); return }
     if turn.mode == 7 || (disabled("FitAfterRotation") && turn.zoom > fit + 0.00001) { zoom(7); return }
     put("zoomMode", boxed(turn.mode))
+    restore_focus(scroll, size, turn.zoom, turn.focus)
+}
+
+priv fn restore_focus(scroll: u64, size: Size, scale: f64, focus: Size) needs { Native } {
+    let fit = fit_scale(size, Native.size(scroll, Native.sel(c"contentSize")), 2)
     Native.set_size(ref_for("image"), Native.sel(c"setFrameSize:"), size)
-    zoom_limits(scroll, fit, turn.zoom)
+    zoom_limits(scroll, fit, scale)
     let clip = get(scroll, c"contentView")
-    let y = if get(clip, c"isFlipped") != 0 { 1.0 - turn.focus.h } else { turn.focus.h }
-    let center = Size { w: turn.focus.w * size.w, h: y * size.h }
-    Native.magnify(scroll, Native.sel(c"setMagnification:centeredAtPoint:"), turn.zoom, center)
+    let y = if get(clip, c"isFlipped") != 0 { 1.0 - focus.h } else { focus.h }
+    let center = Size { w: focus.w * size.w, h: y * size.h }
+    Native.magnify(scroll, Native.sel(c"setMagnification:centeredAtPoint:"), scale, center)
     // AppKit may skip centering when the reused surface already has this zoom.
     let bounds = Native.bounds(clip, Native.sel(c"bounds"))
     Native.set_size(clip, Native.sel(c"scrollToPoint:"), Size {

@@ -1,5 +1,21 @@
 namespace viewer
 
+// RAW containers can look like ordinary TIFFs to ImageIO without a type hint.
+priv fn raw_type(path: str) -> str {
+    match extension(path) {
+        "cr2" => "com.canon.cr2-raw-image"
+        "cr3" => "com.canon.cr3-raw-image"
+        "nef" => "com.nikon.raw-image"
+        "nrw" => "com.nikon.nrw-raw-image"
+        "arw" => "com.sony.arw-raw-image"
+        "raf" => "com.fuji.raw-image"
+        "orf" => "com.olympus.raw-image"
+        "rw2" => "com.panasonic.rw2-raw-image"
+        "dng" => "com.adobe.raw-image"
+        _ => ""
+    }
+}
+
 pub fn is_movie(path: str) -> bool {
     let ext = extension(path)
     ext == "mp4" || ext == "mov" || ext == "m4v"
@@ -9,7 +25,7 @@ pub fn supported(path: str) -> bool {
     let ext = extension(path)
     is_movie(path) || ext == "jpg" || ext == "jpeg" || ext == "png" ||
         ext == "heic" || ext == "heif" || ext == "gif" || ext == "tif" ||
-        ext == "tiff" || ext == "bmp" || ext == "webp" || ext == "avif"
+        ext == "tiff" || ext == "bmp" || ext == "webp" || ext == "avif" || !raw_type(path).is_empty()
 }
 
 priv fn extension(path: str) -> str {

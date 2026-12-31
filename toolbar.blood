@@ -6,6 +6,10 @@ priv fn menu_item(menu: u64, title: str, key: str, mask: u64, tag: u64, target: 
     let _ = send(item, c"setTag:", tag)
     let _ = send(item, c"setKeyEquivalentModifierMask:", mask)
     let _ = send(menu, c"addItem:", item)
+    if tag == 8 || tag == 9 || tag == 22 {
+        set(menu, c"setAutoenablesItems:", 0)
+        put("editMenu$tag", item)
+    }
 }
 
 priv fn submenu(bar: u64, title: str) -> u64 needs { Native } {
@@ -84,9 +88,9 @@ pub fn setup_controls(win: u64, content: u64, target: u64) needs { Native } {
     put("zoomOptions", options)
     let _ = button(strip, "arrow.up.left.and.arrow.down.right", "Fit / Actual Size", 79.0, 21, target)
     put("slideButton", playback_buttons(strip, target, "Play or pause slideshow"))
-    let _ = button(strip, "rotate.left", "Rotate left and save", 265.0, 8, target)
-    let _ = button(strip, "rotate.right", "Rotate right and save", 301.0, 9, target)
-    let _ = button(strip, "trash", "Move to Trash (⌘ Delete)", 343.0, 22, target)
+    put("editButton8", button(strip, "rotate.left", "Rotate left and save", 265.0, 8, target))
+    put("editButton9", button(strip, "rotate.right", "Rotate right and save", 301.0, 9, target))
+    put("editButton22", button(strip, "trash", "Move to Trash (⌘ Delete)", 343.0, 22, target))
 
     let bar = get(Native.cls(c"NSMenu"), c"new")
     let application = submenu(bar, "AeroBliss")

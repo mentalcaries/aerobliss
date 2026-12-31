@@ -1,0 +1,85 @@
+namespace viewer
+
+test "RAW render replaces the camera crop without stretching" {
+    let preview = Size { w: 3000.0, h: 1687.0 }
+    let render = raw_geometry(preview, Size { w: 6000.0, h: 4000.0 })
+    assert render.w == 3000.0 && render.h == 2000.0
+}
+
+test "camera extensions are supported as read-only photos in mixed folders" {
+    provide { Native, std.sys.Host } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        for ext in ["Cr2", "cr3", "NEF", "NrW", "ARW", "raf", "orf", "RW2", "DNG"] {
+            let path = temp.join("camera.$ext")?
+            assert supported(path) && !raw_type(path).is_empty() && !is_movie(path)
+            std.sys.write_text(path, "invalid")?
+        }
+        for name in ["pair.jpg", "pair.mov", "camera.nef.xmp", ".hidden.dng"] {
+            std.sys.write_text(temp.join(name)?, "")?
+        }
+        assert raw_type("pair.jpg").is_empty()
+        let files = folder_files(temp.join("camera.NEF")?)
+        assert get(files, c"count") == 11
+    }
+}
+
+test "invalid RAW has no bitmap and cannot be rotated or trashed" {
+    provide { Native, Lanczos, Rotation, Video, Trash, std.sys.Host } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let name = temp.join("bad.dng")?
+        std.sys.write_text(name, "invalid")?
+        let path = ns(name)
+        let req = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+        assert decode(path, req) == 0
+        put("path", path)
+        put("displayed", req)
+        rotate_current(9)
+        trash_current()
+        put("displayed", 0)
+        put("path", 0)
+        assert std.sys.Fs.read_text(name)? == "invalid"
+    }
+}
+
+// Set AEROBLISS_RAW_SAMPLE to an absolute camera file to exercise ImageIO
+// locally without committing large or private photographs to the project.
+test "missing RAW fails safely and optional local sample decodes at preview and detail sizes" {
+    provide { Native, Lanczos, std.sys.Host } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let req = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+        assert decode(ns(temp.join("missing.cr3")?), req) == 0
+        if std.sys.Env.var("AEROBLISS_RAW_SAMPLE") is .Some(name) {
+            let copy = temp.join("sample.${extension(name)}")?
+            std.sys.Fs.write(copy, std.sys.Fs.read(name)?)?
+            let path = ns(copy)
+            assert !raw_type(name).is_empty()
+            store(req, "path", path)
+            for variant in ["", "rendered", "detail"] {
+                store(req, "variant", ns(variant))
+                let bitmap = decode(path, req)
+                assert bitmap != 0
+                if variant.is_empty() { std.sys.write_text(copy, "")? }
+                let size = Native.size(bitmap, Native.sel(c"size"))
+                let edge = get(lookup(req, "longEdge"), c"unsignedLongLongValue")
+                dbg(variant.clone())
+                dbg(edge)
+                dbg(size.w)
+                dbg(size.h)
+                dbg(lookup(req, "embedded") != 0)
+                assert size.w > 0.0 && size.h > 0.0
+                if variant == "detail" {
+                    assert std.num.max(size.w, size.h) >= std.num.min(edge, 6144u64).to_f64() - 2.0
+                }
+            }
+        }
+    }
+}

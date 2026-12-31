@@ -8,7 +8,7 @@ The classic Windows picture viewers inspired the way you browse. The name pays t
 
 ## Installing the beta
 
-Open `AeroBliss-0.1.0-beta.1.dmg`, drag **AeroBliss** into **Applications**, then eject the disk image. Launch the app from Applications. No developer tools are needed.
+Open `AeroBliss-0.1.0-beta.1.dmg`, double-click **AeroBliss**, then choose **Install AeroBliss**. The optional cleanup checkbox lets you eject the installer and, for a verified download, move the DMG to the Trash. You can also drag the app into **Applications** in Finder.
 
 **This beta is ad-hoc signed and has not been notarized by Apple.** macOS may block the first launch. See the [installation guide](docs/installation.md) for checksum verification and Apple’s guidance.
 
@@ -26,6 +26,10 @@ The toolbar changes with the file. Previous, Play and Next stay in the same plac
 
 **Supported files:** JPEG, PNG, HEIC/HEIF, animated GIF, TIFF, BMP, WebP, AVIF, MP4, MOV and M4V. Playback depends on the codecs available in macOS.
 
+**Camera RAW (read-only):** CR2, CR3, NEF, NRW, ARW, RAF, ORF, RW2 and DNG, including compatible Apple ProRAW files. Camera model and compression support depend on macOS. AeroBliss tries the embedded preview first, then renders in the background. Color or cropping may change as the preview updates. Detail rendering is capped at 6,144 pixels on the long edge. If rendering fails, an embedded preview may still be available. Rotate and Move to Trash are disabled for RAW files.
+
+In the default viewer panel, choose **Camera RAW** to change RAW associations separately. **Set All** applies only to the formats on the current page.
+
 ## Viewing and editing
 
 - **Zoom.** Double-click to switch between fit and actual size. Click the magnifier to step through presets, Option-click to go back, or open the chevron to drag the slider or type a percentage.
@@ -35,7 +39,7 @@ The toolbar changes with the file. Previous, Play and Next stay in the same plac
 
 The first time you launch AeroBliss without a file, choose **Not Now** to start browsing immediately, or **Set as Default Viewer…** to review your current image apps. Change one format at a time or choose **Set All** for the remaining formats. macOS may ask for confirmation per format. Choosing Keep stops the remaining requests and leaves earlier approvals in place. Video associations stay untouched. Opening a file directly skips the welcome screen.
 
-Drop a photo or video into the empty window or press **⌘O**. While the window is empty, it alternates between Pigeon Point and Castara every 20 seconds unless Reduce Motion is enabled.
+Drop a photo or video into the empty window or press **⌘O**. The welcome screen cycles through Pigeon Point, Paramin Hills, Castara and Paramin Sunset every 15 seconds. The empty viewer continues every 20 seconds. Reduce Motion keeps the photograph still.
 
 Open **Settings** with **⌘,** to change scaling, rotation, transitions and slideshow speed, or revisit **Set AeroBliss as Default…**.
 
@@ -76,6 +80,6 @@ Run `blood check`, `blood lint` and `blood test --engine native` in a logged-in 
 
 AeroBliss processes files locally. This beta has no telemetry, accounts or automatic update checks. See [security and privacy](SECURITY.md) for details and how to report a vulnerability.
 
-Source code © 2026 [mentalcaries](https://github.com/mentalcaries), released under the [MIT License](LICENSE). The AeroBliss name, icon and photographs of Pigeon Point and Castara are reserved separately.
+Source code © 2026 [mentalcaries](https://github.com/mentalcaries), released under the [MIT License](LICENSE). The AeroBliss name, icon and photographs of Pigeon Point, Castara and Paramin are reserved separately.
 
 <sub>Screenshot photography from Unsplash: [alpine lake](https://images.unsplash.com/photo-1470770841072-f978cf4d019e), [red fox](https://images.unsplash.com/photo-1474511320723-9a56873867b5) and [coast](https://images.unsplash.com/photo-1505142468610-359e7d316be0). The video preview pans across the coastal photograph.</sub>

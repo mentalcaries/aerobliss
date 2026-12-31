@@ -47,7 +47,7 @@ pub fn rotate_current(tag: u64) needs { Native, Rotation } {
     let path = ref_for("path")
     let preview = ref_for("displayed")
     let pending = ref_for("turnBytes")
-    if path == 0 || (preview == 0 && pending == 0) || is_movie(text_of(path)) { return }
+    if path == 0 || (preview == 0 && pending == 0) || is_movie(text_of(path)) || !raw_type(text_of(path)).is_empty() { return }
     if pending == 0 && lookup(preview, "bytes") == 0 { warning("Rotation is unavailable for this format."); return }
     let manager = get(Native.cls(c"NSFileManager"), c"defaultManager")
     let attrs = Native.two(manager, Native.sel(c"attributesOfItemAtPath:error:"), path, 0)

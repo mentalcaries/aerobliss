@@ -122,7 +122,10 @@ priv fn display(request: u64) needs { Native } {
     let _ = get(next, c"layoutSubtreeIfNeeded")
     reveal(next, false, !turning && image != 0 && (previous != 0 || movie != 0))
     if turning && image != 0 { animate_turn(image, turn) }
-    if image == 0 { set(ref_for("win"), c"setSubtitle:", ns("Cannot open file")) }
+    if image == 0 {
+        let raw = !raw_type(text_of(lookup(request, "path"))).is_empty()
+        set(ref_for("win"), c"setSubtitle:", ns(if raw { "Cannot open RAW file on this Mac" } else { "Cannot open file" }))
+    }
 }
 
 priv fn reveal(next: u64, movie: bool, can_fade: bool) needs { Native } {
@@ -154,7 +157,10 @@ priv fn neighbors() needs { Native } {
     let count = get(files, c"count")
     let i = position()
     if i >= count { return }
-    set(ref_for("win"), c"setSubtitle:", ns("${i + 1} / $count"))
+    let raw = !raw_type(text_of(ref_for("path"))).is_empty()
+    if raw && ref_for("pending") == 0 && ref_for("displayed") == 0 { return }
+    let suffix = if raw { " · RAW (read-only)" } else { "" }
+    set(ref_for("win"), c"setSubtitle:", ns("${i + 1} / $count$suffix"))
     let _ = get(ref_for("prefetch"), c"cancelAllOperations")
     if count < 2 { return }
     for idx in [(i + 1) % count, (i + count - 1) % count] {
@@ -215,6 +221,11 @@ priv fn show(path: u64) needs { Native, Video } {
     put("pending", 0)
     put("displayed", 0)
     put("path", path)
+    let editable = flag(raw_type(text_of(path)).is_empty())
+    for tag in [8u64, 9, 22] {
+        set(ref_for("editButton$tag"), c"setEnabled:", editable)
+        set(ref_for("editMenu$tag"), c"setEnabled:", editable)
+    }
     put("videoSnapshot", if movie { trash_snapshot(path) } else { 0 })
     set(win, c"setTitle:", get(path, c"lastPathComponent"))
     if movie {
@@ -311,6 +322,12 @@ priv fn advance(tag: u64, auto: bool) needs { Native, Video } {
 @c_fn("pv_action")
 pub fn action(_target: u64, _cmd: u64, sender: u64) needs { Native, Video, Rotation, Trash, ZoomRuntime, DefaultsRuntime } {
     if sender == 0 { start(ref_for("incoming"), 0); return }
+    if sender == ref_for("cleanupTimer") {
+        put("cleanupTimer", 0)
+        cleanup_installer(ref_for("cleanupReceipt"), true)
+        put("cleanupReceipt", 0)
+        return
+    }
     if sender == ref_for("landscapeTimer") { change_landscape(); return }
     if sender == ref_for("zoomTimer") { zoom_tick(); return }
     if sender == ref_for("zoomHintTimer") { hide_zoom_hint(); return }

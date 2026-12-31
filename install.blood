@@ -1,0 +1,304 @@
+namespace viewer
+
+const INSTALL_PATH: str = "/Applications/AeroBliss.app"
+const INSTALL_VOLUME: str = "/Volumes/AeroBliss"
+const INSTALL_SOURCE: str = "/Volumes/AeroBliss/AeroBliss.app"
+
+// Only fixed system utilities, with individual arguments and no shell.
+priv fn installer_tool(executable: str, args: Vec<str>) -> u64 needs { Native } {
+    let task = get(get(Native.cls(c"NSTask"), c"new"), c"autorelease")
+    let list = get(Native.cls(c"NSMutableArray"), c"array")
+    for arg in args { set(list, c"addObject:", ns(arg)) }
+    set(task, c"setExecutableURL:", send(Native.cls(c"NSURL"), c"fileURLWithPath:", ns(executable)))
+    set(task, c"setArguments:", list)
+    let pipe = get(Native.cls(c"NSPipe"), c"pipe")
+    set(task, c"setStandardOutput:", pipe)
+    set(task, c"setStandardError:", get(Native.cls(c"NSFileHandle"), c"fileHandleWithNullDevice"))
+    if send(task, c"launchAndReturnError:", 0) == 0 { return 0 }
+    let data = get(get(pipe, c"fileHandleForReading"), c"readDataToEndOfFile")
+    let _ = get(task, c"waitUntilExit")
+    if get(task, c"terminationStatus") == 0 { data } else { 0 }
+}
+
+priv fn install_manager() -> u64 needs { Native } {
+    get(Native.cls(c"NSFileManager"), c"defaultManager")
+}
+
+priv fn install_attrs(path: str) -> u64 needs { Native } {
+    Native.two(install_manager(), Native.sel(c"attributesOfItemAtPath:error:"), ns(path), 0)
+}
+
+priv fn installer_download(path: str, downloads: str) -> bool {
+    let prefix = "$downloads/"
+    if downloads.is_empty() || !path.starts_with(prefix) { return false }
+    let name = path[prefix.len()..path.len()]
+    !name.contains("/") && name.starts_with("AeroBliss") && name.ends_with(".dmg")
+}
+
+// Never infer the backing file from the volume label. Require a single
+// read-only mount and a live disk image helper owned by this user.
+priv fn mounted_installer(bundle: str) -> u64 needs { Native } {
+    if text_of(lookup(install_attrs(INSTALL_SOURCE), "NSFileType")) != "NSFileTypeDirectory" { return 0 }
+    if bundle != INSTALL_SOURCE && Native.two(install_manager(), Native.sel(c"contentsEqualAtPath:andPath:"), ns(bundle), ns(INSTALL_SOURCE)) == 0 { return 0 }
+    let data = installer_tool("/usr/bin/hdiutil", ["info", "-plist"])
+    if data == 0 { return 0 }
+    let info = Native.four(Native.cls(c"NSPropertyListSerialization"), Native.sel(c"propertyListWithData:options:format:error:"), data, 0, 0, 0)
+    let images = lookup(info, "images")
+    for i in 0..get(images, c"count") {
+        let image = send(images, c"objectAtIndex:", i)
+        if lookup(image, "writeable") == 0 || get(lookup(image, "writeable"), c"boolValue") != 0 { continue }
+        if get(lookup(image, "owner-uid"), c"unsignedLongLongValue") != Native.install_uid().to_u64() { continue }
+        let entities = lookup(image, "system-entities")
+        let mount = ""
+        let count: u64 = 0
+        for j in 0..get(entities, c"count") {
+            let entry = send(entities, c"objectAtIndex:", j)
+            if lookup(entry, "mount-point") != 0 {
+                mount = text_of(lookup(entry, "mount-point"))
+                count += 1
+            }
+        }
+        if count != 1 || mount != INSTALL_VOLUME { continue }
+        let pid = get(lookup(image, "hdid-pid"), c"unsignedLongLongValue")
+        if pid == 0 { continue }
+        let result = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+        store(result, "helper", boxed(pid))
+        store(result, "device", lookup(install_attrs(INSTALL_VOLUME), "NSFileSystemNumber"))
+        let downloads = get(Native.two(install_manager(), Native.sel(c"URLsForDirectory:inDomains:"), 15, 1), c"firstObject")
+        let path = text_of(lookup(image, "image-path"))
+        if installer_download(path, text_of(get(downloads, c"path"))) {
+            let snapshot = trash_snapshot(ns(path))
+            // A replacement at the same pathname is not the mounted file.
+            if snapshot != 0 && installer_tool("/usr/sbin/lsof", ["-n", "-P", "-a", "-p", "$pid", path.clone()]) != 0 {
+                store(result, "path", ns(path))
+                store(result, "snapshot", snapshot)
+            }
+        }
+        return result
+    }
+    0
+}
+
+priv fn installer_notice(title: str, message: str) needs { Native } {
+    let alert = get(get(Native.cls(c"NSAlert"), c"new"), c"autorelease")
+    set(alert, c"setMessageText:", ns(title))
+    set(alert, c"setInformativeText:", ns(message))
+    let _ = get(alert, c"runModal")
+}
+
+priv fn cleanup_installer(receipt: u64, trash: bool) needs { Native } {
+    let current = mounted_installer(INSTALL_PATH)
+    if current == 0 || send(current, c"isEqual:", receipt) == 0 { return }
+    let volume = send(Native.cls(c"NSURL"), c"fileURLWithPath:", ns(INSTALL_VOLUME))
+    if Native.two(workspace(), Native.sel(c"unmountAndEjectDeviceAtURL:error:"), volume, 0) == 0 {
+        installer_notice("AeroBliss is installed", "The installer is still in use. Eject it in Finder when you’re ready.")
+        return
+    }
+    let path = lookup(receipt, "path")
+    if !trash || path == 0 { return }
+    let url = send(Native.cls(c"NSURL"), c"fileURLWithPath:", path)
+    if send(trash_snapshot(path), c"isEqual:", lookup(receipt, "snapshot")) == 0 ||
+        Native.three(install_manager(), Native.sel(c"trashItemAtURL:resultingItemURL:error:"), url, 0, 0) == 0 {
+        installer_notice("Installer ejected", "The download was left in place. You can review it in Finder.")
+    }
+}
+
+priv fn valid_install(path: str) -> bool needs { Native } {
+    if text_of(lookup(install_attrs(path), "NSFileType")) != "NSFileTypeDirectory" { return false }
+    let info = send(Native.cls(c"NSDictionary"), c"dictionaryWithContentsOfFile:", ns("$path/Contents/Info.plist"))
+    if pref_string(info, "CFBundleIdentifier") != "com.mentalcaries.aerobliss" ||
+        pref_string(info, "CFBundleExecutable") != "AeroBliss" { return false }
+    installer_tool("/usr/bin/codesign", ["--verify", "--deep", "--strict", path.clone()]) != 0
+}
+
+priv fn install_busy() -> bool needs { Native } {
+    let others = send(Native.cls(c"NSRunningApplication"), c"runningApplicationsWithBundleIdentifier:", ns("com.mentalcaries.aerobliss"))
+    for i in 0..get(others, c"count") {
+        let other = send(others, c"objectAtIndex:", i)
+        if text_of(get(get(other, c"bundleURL"), c"path")) == INSTALL_PATH { return true }
+    }
+    false
+}
+
+// Darwin RENAME_SWAP keeps the previous bundle available for rollback;
+// RENAME_EXCL refuses a destination created during the copy.
+priv fn install_rename(from: str, to: str, replace: bool) -> bool needs { Native } {
+    Native.install_rename(Native.utf(ns(from), Native.sel(c"fileSystemRepresentation")),
+        Native.utf(ns(to), Native.sel(c"fileSystemRepresentation")), if replace { 2 } else { 4 }) == 0
+}
+
+priv fn stage_install(source: str, target: str) -> bool needs { Native } {
+    let manager = install_manager()
+    if Native.three(manager, Native.sel(c"copyItemAtPath:toPath:error:"), ns(source), ns(target), 0) == 0 { return false }
+    valid_install(target) && Native.two(manager, Native.sel(c"contentsEqualAtPath:andPath:"), ns(source), ns(target)) != 0
+}
+
+priv fn same_install(expected: u64, path: str) -> bool needs { Native } {
+    let attrs = install_attrs(path)
+    for key in ["NSFileSystemNumber", "NSFileSystemFileNumber", "NSFileCreationDate", "NSFileModificationDate", "NSFileType"] {
+        if send(lookup(expected, key), c"isEqual:", lookup(attrs, key)) == 0 { return false }
+    }
+    true
+}
+
+priv fn launch_install(receipt: u64, cleanup: bool) -> bool needs { Native } {
+    let defaults = get(Native.cls(c"NSUserDefaults"), c"standardUserDefaults")
+    let token = get(get(Native.cls(c"NSUUID"), c"UUID"), c"UUIDString")
+    let config = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+    let handoff = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+    store(handoff, "token", token)
+    store(handoff, "receipt", receipt)
+    store(handoff, "cleanup", boxed(flag(cleanup)))
+    store(handoff, "date", get(Native.cls(c"NSDate"), c"date"))
+    store(defaults, "InstallHandoff", handoff)
+    let _ = get(defaults, c"synchronize")
+    store(config, "NSWorkspaceLaunchConfigurationArguments", send(Native.cls(c"NSArray"), c"arrayWithObject:", token))
+    let url = send(Native.cls(c"NSURL"), c"fileURLWithPath:", ns(INSTALL_PATH))
+    let launched_app = Native.four(workspace(), Native.sel(c"launchApplicationAtURL:options:configuration:error:"), url, 0x80000, config, 0)
+    if launched_app != 0 { return true }
+    set(defaults, c"removeObjectForKey:", ns("InstallHandoff"))
+    false
+}
+
+priv fn copy_and_launch(source: str, previous: u64, receipt: u64, cleanup: bool) -> bool needs { Native } {
+    let manager = install_manager()
+    let url = send(Native.cls(c"NSURL"), c"fileURLWithPath:", ns(INSTALL_PATH))
+    let dir = Native.temp_dir(manager, Native.sel(c"URLForDirectory:inDomain:appropriateForURL:create:error:"), 99, 1, url, 1, 0)
+    if dir == 0 { return false }
+    let stage = send(dir, c"URLByAppendingPathComponent:", ns("AeroBliss.app"))
+    let target = text_of(get(stage, c"path"))
+    let preserve = false
+    defer {
+        if !preserve { let _ = Native.two(manager, Native.sel(c"removeItemAtURL:error:"), dir, 0) }
+    }
+    if !stage_install(source, target) { return false }
+    // Coordinate independent installer processes without a persistent lock file.
+    let parent = get(ns(INSTALL_PATH), c"stringByDeletingLastPathComponent")
+    let fd = Native.finder_open(Native.utf(parent, Native.sel(c"fileSystemRepresentation")), 0x01100100)
+    if fd < 0 { return false }
+    defer { let _ = Native.finder_close(fd) }
+    if Native.install_lock(fd, 6) != 0 || install_busy() { return false }
+    if previous != 0 && (!valid_install(INSTALL_PATH) || !same_install(previous, INSTALL_PATH)) { return false }
+    let staged = install_attrs(target)
+    if staged == 0 || !install_rename(target, INSTALL_PATH, previous != 0) { return false }
+    // Only roll back over our own copy; preserve unexpected displaced items.
+    let displaced = install_attrs(target)
+    if (previous != 0 && !same_install(previous, target)) || !same_install(staged, INSTALL_PATH) ||
+        !launch_install(receipt, cleanup) {
+        if previous != 0 && (!same_install(staged, INSTALL_PATH) || !same_install(displaced, target) ||
+            !install_rename(target, INSTALL_PATH, true) || !same_install(staged, target)) {
+            preserve = true
+            set(workspace(), c"activateFileViewerSelectingURLs:", send(Native.cls(c"NSArray"), c"arrayWithObject:", stage))
+        }
+        return false
+    }
+    if previous != 0 {
+        // Retain the old application in Trash for recovery after a replacement.
+        if !same_install(previous, target) || Native.three(manager, Native.sel(c"trashItemAtURL:resultingItemURL:error:"), stage, 0, 0) == 0 {
+            preserve = true
+            set(workspace(), c"activateFileViewerSelectingURLs:", send(Native.cls(c"NSArray"), c"arrayWithObject:", stage))
+        }
+    }
+    true
+}
+
+priv fn offer_install(source: str, receipt: u64) -> bool needs { Native } {
+    let previous = install_attrs(INSTALL_PATH)
+    if previous != 0 && !valid_install(INSTALL_PATH) {
+        installer_notice("Cannot replace AeroBliss", "An unrecognized item already exists in Applications. It was left untouched. You can run AeroBliss from the disk image.")
+        return false
+    }
+    let alert = get(get(Native.cls(c"NSAlert"), c"new"), c"autorelease")
+    let replace = previous != 0
+    set(alert, c"setMessageText:", ns(if replace { "Replace AeroBliss in Applications?" } else { "Install AeroBliss?" }))
+    set(alert, c"setInformativeText:", ns(if replace { "Quit the installed app first. Your preferences will be kept and the previous app moved to the Trash." } else { "Copy AeroBliss to Applications and open it from there." }))
+    let _ = send(alert, c"addButtonWithTitle:", ns(if replace { "Replace AeroBliss" } else { "Install AeroBliss" }))
+    let _ = send(alert, c"addButtonWithTitle:", ns("Run Without Installing"))
+    set(alert, c"setShowsSuppressionButton:", 1)
+    let option = get(alert, c"suppressionButton")
+    let file = text_of(get(lookup(receipt, "path"), c"lastPathComponent"))
+    set(option, c"setTitle:", ns(if file.is_empty() { "Eject the installer after installation" } else { "Eject and move $file to Trash" }))
+    set(option, c"setState:", 1)
+    if get(alert, c"runModal") != 1000 { return false }
+    if install_busy() {
+        installer_notice("AeroBliss is running", "Quit the installed copy and reopen the installer to replace it.")
+        return false
+    }
+    if copy_and_launch(source, previous, receipt, get(option, c"state") == 1) { return true }
+    installer_notice("Couldn’t finish installation", "The disk image was kept. Check your Applications folder and permissions, or drag AeroBliss to Applications in Finder.")
+    false
+}
+
+priv fn installed_cleanup(receipt: u64) needs { Native } {
+    let defaults = get(Native.cls(c"NSUserDefaults"), c"standardUserDefaults")
+    let handoff = pref_dict(lookup(defaults, "InstallHandoff"))
+    set(defaults, c"removeObjectForKey:", ns("InstallHandoff"))
+    let args = get(get(Native.cls(c"NSProcessInfo"), c"processInfo"), c"arguments")
+    if !pref_string(handoff, "token").is_empty() && send(args, c"containsObject:", lookup(handoff, "token")) != 0 {
+        let date = lookup(handoff, "date")
+        if send(date, c"isKindOfClass:", Native.cls(c"NSDate")) == 0 { return }
+        let age = Native.number(date, Native.sel(c"timeIntervalSinceNow"))
+        if age < -90.0 || age > 0.0 || send(receipt, c"isEqual:", lookup(handoff, "receipt")) == 0 { return }
+        store(defaults, "InstallerHandled", lookup(receipt, "helper"))
+        if get(lookup(handoff, "cleanup"), c"boolValue") == 1 {
+            // Allow the installing process to return from Launch Services and exit.
+            put("cleanupReceipt", receipt)
+            put("cleanupTimer", Native.timer(Native.cls(c"NSTimer"), Native.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), 1.0, ref_for("target"), Native.sel(c"viewerAction:"), 0, 0))
+        }
+        return
+    }
+    // Finder drag-and-drop has no handoff. Always ask before cleanup.
+    if send(lookup(receipt, "helper"), c"isEqual:", lookup(defaults, "InstallerHandled")) != 0 { return }
+    store(defaults, "InstallerHandled", lookup(receipt, "helper"))
+    let alert = get(get(Native.cls(c"NSAlert"), c"new"), c"autorelease")
+    set(alert, c"setMessageText:", ns("AeroBliss is installed"))
+    let file = text_of(lookup(receipt, "path"))
+    set(alert, c"setInformativeText:", ns(if file.is_empty() { "Eject the AeroBliss disk image?" } else { "Eject the installer and move this download to the Trash?\n$file" }))
+    let _ = send(alert, c"addButtonWithTitle:", ns("Eject"))
+    let _ = send(alert, c"addButtonWithTitle:", ns("Keep"))
+    if !file.is_empty() { let _ = send(alert, c"addButtonWithTitle:", ns("Eject & Move to Trash")) }
+    let answer = get(alert, c"runModal")
+    if answer == 1000 || answer == 1002 { cleanup_installer(receipt, answer == 1002) }
+}
+
+priv fn installer_start() -> bool needs { Native } {
+    let bundle = text_of(get(viewer_url(), c"path"))
+    if bundle != INSTALL_PATH && bundle != INSTALL_SOURCE && !bundle.contains("/AppTranslocation/") { return false }
+    let receipt = mounted_installer(bundle)
+    if receipt == 0 { return false }
+    if bundle == INSTALL_PATH { installed_cleanup(receipt); return false }
+    offer_install(bundle, receipt)
+}
+
+test "installer only offers cleanup of recognized direct downloads" {
+    let dir = "/Users/example/Downloads"
+    assert installer_download("$dir/AeroBliss-0.1.0-beta.1.dmg", dir)
+    assert !installer_download("$dir/Other.dmg", dir)
+    assert !installer_download("$dir/AeroBliss.dmg.zip", dir)
+    assert !installer_download("$dir/AeroBliss/Other.dmg", dir)
+    assert !installer_download("$dir/../AeroBliss.dmg", dir)
+    assert !installer_download("/Applications/AeroBliss.dmg", dir)
+}
+
+test "installer refuses collisions and can undo an atomic swap" {
+    provide { Native, std.sys.Host } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let staged = temp.join("staged.app")?
+        let dest = temp.join("destination.app")?
+        std.sys.write_text(staged, "new")?
+        std.sys.write_text(dest, "old")?
+        assert !valid_install(dest)
+        assert !install_rename(staged, dest, false)
+        let original = install_attrs(dest)
+        assert std.sys.Fs.read_text(dest)? == "old"
+        assert install_rename(staged, dest, true)
+        assert same_install(original, staged) && !same_install(original, dest)
+        assert std.sys.Fs.read_text(dest)? == "new"
+        assert install_rename(staged, dest, true)
+        assert std.sys.Fs.read_text(dest)? == "old"
+        assert install_rename(staged, temp.join("fresh.app")?, false)
+    }
+}

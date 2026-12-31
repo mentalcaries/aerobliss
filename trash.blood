@@ -98,7 +98,7 @@ priv fn remaining_files(files: u64, path: u64, next: u64) -> u64 needs { Native 
 
 pub fn trash_current() needs { Native, Trash, Video } {
     let path = ref_for("path")
-    if path == 0 || ref_for("pending") != 0 || !supported(text_of(path)) { return }
+    if path == 0 || ref_for("pending") != 0 || !supported(text_of(path)) || !raw_type(text_of(path)).is_empty() { return }
     let directory = parent_handle(path)
     if directory == 0 { trash_warning("Cannot verify the original folder."); return }
     let files = trash_order(ref_for("files"), path)
