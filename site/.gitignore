@@ -1,3 +1,6 @@
 .work/
 .preview/
 .pages/
+.DS_Store
+*.dmg
+SHA256SUMS.txt

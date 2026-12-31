@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AeroBliss — A photo and video viewer for Mac</title>
+  <link rel="canonical" href="https://aerobliss.nauthstar.com/">
   <meta name="description" content="The simplicity of the classic Windows photo viewer, brought to macOS. Free and open source for Apple Silicon Macs.">
   <link rel="icon" href="assets/icon.png">
   <link rel="stylesheet" href="style.css">
@@ -24,29 +25,33 @@
         <section class="intro">
           <h1>AeroBliss</h1>
           <p class="lead">A fast, simple photo and video viewer for Mac. Open a photo and use the arrow keys to browse the folder.</p>
-          <a class="cta" href="https://github.com/mentalcaries/aerobliss/releases"><svg aria-hidden="true"><use href="#arrow"/></svg>Check GitHub Releases</a>
+          <a class="cta" href="https://github.com/mentalcaries/aerobliss/releases/download/v0.1.0-beta.1/AeroBliss-0.1.0-beta.1.dmg"><svg aria-hidden="true"><use href="#download"/></svg>Download for Mac</a>
           <p class="requirements">Free · Apple Silicon · macOS 15+</p>
-          <p>Beta 0.1.0-beta.1 · No public download yet</p>
+          <p class="release">Beta 1 · 15.5 MB · <a href="https://github.com/mentalcaries/aerobliss/releases/tag/v0.1.0-beta.1">Release notes</a> · <a href="https://github.com/mentalcaries/aerobliss/blob/v0.1.0-beta.1/docs/installation.md">Installation</a></p>
         </section>
         <section class="viewer" aria-label="Interactive photo viewer" aria-roledescription="carousel">
           <div class="titlebar">
             <span aria-hidden="true"></span>
-            <span id="filename" aria-live="polite" aria-atomic="true">Pacific Coast.jpg – 1 / 5</span>
+            <span id="filename" aria-live="polite" aria-atomic="true">Pacific Coast.jpg</span>
           </div>
           <div class="photos">
-            <img src="assets/coast.webp" alt="Waves breaking on the Pacific coast" data-name="Pacific Coast" fetchpriority="high">
-            <img src="assets/lake.webp" alt="Cabin overlooking an alpine lake" data-name="Alpine Lake" aria-hidden="true">
-            <img src="assets/fox.webp" alt="Red fox standing in sunlight" data-name="Red Fox" aria-hidden="true">
-            <img src="assets/pigeon.webp" alt="Thatched jetty at Pigeon Point" data-name="Pigeon Point" aria-hidden="true">
-            <img src="assets/castara.webp" alt="Fishing boats in Castara Bay" data-name="Castara" aria-hidden="true">
+            <img src="assets/coast.webp" alt="Waves breaking on the Pacific coast" data-name="Pacific Coast.jpg" fetchpriority="high">
+            <img src="assets/lake.webp" alt="Cabin overlooking an alpine lake" data-name="Alpine Lake.jpg" aria-hidden="true">
+            <img src="assets/fox.webp" alt="Red fox standing in sunlight" data-name="Red Fox.jpg" aria-hidden="true">
+            <img src="assets/pigeon.webp" alt="Thatched jetty at Pigeon Point" data-name="pigeon-point.jpeg" aria-hidden="true">
+            <img src="assets/castara.webp" alt="Fishing boats in Castara Bay" data-name="castara.jpeg" aria-hidden="true">
           </div>
           <div class="controls" hidden>
+            <button id="zoom" aria-label="Zoom in" title="Zoom in"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg></button>
+            <button id="fit" aria-label="Fit photo" title="Fit photo"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10V4h6m4 16h6v-6M4 4l6 6m4 4 6 6"/></svg></button>
             <button id="prev" aria-label="Previous photo" title="Previous photo (←)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h3v6l13-7v16L7 13v6H4Z"/></svg></button>
             <button id="play" aria-label="Play slideshow" title="Play slideshow" aria-pressed="false">
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 4v16l13-8Z"/></svg>
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
             </button>
             <button id="next" aria-label="Next photo" title="Next photo (→)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 5h-3v6L4 4v16l13-7v6h3Z"/></svg></button>
+            <button id="left" aria-label="Rotate left" title="Rotate left"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="9" width="12" height="12" rx="2"/><path d="M20 15V8q0-4-4-4H9m3-3L9 4l3 3"/></svg></button>
+            <button id="right" aria-label="Rotate right" title="Rotate right"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="9" width="12" height="12" rx="2"/><path d="M4 15V8q0-4 4-4h7m-3-3 3 3-3 3"/></svg></button>
           </div>
         </section>
       </div>

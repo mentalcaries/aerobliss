@@ -1,0 +1,9 @@
+.gitignore
+.DS_Store
+.preview/
+.pages/
+.work/
+README.md
+*.py
+*.dmg
+SHA256SUMS.txt

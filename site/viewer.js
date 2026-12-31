@@ -10,8 +10,11 @@ let timer;
 function advance(step) {
   slides[current].setAttribute('aria-hidden', 'true');
   current = (current + step + slides.length) % slides.length;
-  slides[current].removeAttribute('aria-hidden');
-  filename.textContent = `${slides[current].dataset.name}.jpg – ${current + 1} / ${slides.length}`;
+  const slide = slides[current];
+  slide.removeAttribute('aria-hidden');
+  filename.textContent = slide.dataset.name;
+  turns = 0;
+  setZoom(1, false);
 }
 
 function pause() {
@@ -26,6 +29,37 @@ function browse(step) {
   pause();
   advance(step);
 }
+
+let turns = 0;
+let zoom = 1;
+const zoomButton = document.querySelector('#zoom');
+function setZoom(value, fitted = true) {
+  zoom = value;
+  const fit = turns % 2 ? photos.clientHeight / photos.clientWidth : 1;
+  const slide = slides[current];
+  slide.style.objectFit = fitted ? 'contain' : 'cover';
+  slide.style.transform = `rotate(${turns * 90}deg) scale(${fit * zoom})`;
+  zoomButton.disabled = zoom >= 3;
+  document.querySelector('#fit').disabled = fitted && zoom === 1;
+}
+
+function rotate(step) {
+  pause();
+  turns += step;
+  setZoom(1);
+}
+
+zoomButton.addEventListener('click', () => {
+  pause();
+  setZoom(Math.min(3, zoom + .5));
+});
+document.querySelector('#fit').addEventListener('click', () => {
+  pause();
+  setZoom(1);
+});
+document.querySelector('#left').addEventListener('click', () => rotate(-1));
+document.querySelector('#right').addEventListener('click', () => rotate(1));
+setZoom(1, false);
 
 play.addEventListener('click', () => {
   if (timer) return pause();
