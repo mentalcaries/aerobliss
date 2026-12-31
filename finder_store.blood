@@ -1,0 +1,236 @@
+namespace viewer
+
+priv fn finder_word(mut r: std.bytes.Reader) -> u64 fails { NotFound } {
+    let .Some(n) = r.u32_be() else { fail NotFound {} }
+    n.to_u64()
+}
+
+// Bud1 addresses are relative to byte four. The low five bits encode log2(size).
+priv fn finder_block(file: [u8], table: [u8], id: u64) -> [u8] fails { NotFound } {
+    if id == 0 || id >= table.len() / 4 { fail NotFound {} }
+    let addr = std.bytes.load_u32_be(table, id * 4).to_u64()
+    let size: u64 = 1 << (addr & 31)
+    let start = 4 + (addr & 0xffffffe0)
+    if size < 32 || start < 36 || start + size > file.len() { fail NotFound {} }
+    file[start..start + size]
+}
+
+priv fn finder_database(mut r: std.bytes.Reader) -> u64 fails { NotFound } {
+    let count = finder_word(mut r)?
+    if count > 256 { fail NotFound {} }
+    for _ in 0..count {
+        let .Some(n) = r.u8() else { fail NotFound {} }
+        let .Some(name) = r.take(n.to_u64()) else { fail NotFound {} }
+        let found = n == 4 && std.bytes.load_u32_be(name, 0) == 0x44534442 // DSDB
+        let id = finder_word(mut r)?
+        if found { return id }
+    }
+    fail NotFound {}
+}
+
+priv fn finder_value(key: str, kind: str, bytes: [u8]) -> u64 needs { Native } {
+    if bytes.is_empty() || bytes.len() > 65536 { return 0 }
+    if kind == "type" && (key == "vstl" || key == "GRP0") {
+        for b in bytes { if b < 32 || b > 126 { return 0 } }
+        return ns(std.text.from_utf8_slice(bytes) ?? "")
+    }
+    let data = Native.finder_data(Native.cls(c"NSData"), Native.sel(c"dataWithBytes:length:"), bytes, bytes.len())
+    if key == "GRP0" && kind == "ustr" {
+        let obj = get(Native.cls(c"NSString"), c"alloc")
+        return get(Native.two(obj, Native.sel(c"initWithData:encoding:"), data, 0x90000100), c"autorelease")
+    }
+    if kind != "blob" || key == "GRP0" || key == "vstl" { return 0 }
+    let value = Native.four(Native.cls(c"NSPropertyListSerialization"),
+        Native.sel(c"propertyListWithData:options:format:error:"), data, 0, 0, 0)
+    if send(value, c"isKindOfClass:", Native.cls(c"NSDictionary")) == 0 { return 0 }
+    value
+}
+
+priv fn finder_entry(mut r: std.bytes.Reader, target: [u16], result: u64, mut attempts: u64)
+    needs { Native } fails { NotFound } {
+    let units = finder_word(mut r)?
+    let .Some(name) = r.take(units * 2) else { fail NotFound {} }
+    let matches = units == target.len()
+    if matches {
+        for i in 0..units {
+            if std.bytes.load_u16_be(name, i * 2) != target[i] { matches = false; break }
+        }
+    }
+    let .Some(code) = r.take(4) else { fail NotFound {} }
+    let key = std.text.from_utf8_slice(code) ?? ""
+    let .Some(tag) = r.take(4) else { fail NotFound {} }
+    let kind = std.text.from_utf8_slice(tag) ?? ""
+    let length: u64 = match kind {
+        "bool" => 1,
+        "long" | "shor" | "type" => 4,
+        "comp" | "dutc" => 8,
+        "blob" => finder_word(mut r)?,
+        "ustr" => finder_word(mut r)? * 2,
+        _ => { fail NotFound {} },
+    }
+    let .Some(payload) = r.take(length) else { fail NotFound {} }
+    if !matches { return }
+    match key {
+        "icvp" | "lsvC" | "lsvP" | "lsvp" | "vstl" | "GRP0" => {
+            attempts += 1
+            if attempts > 12 { fail NotFound {} }
+            store(result, key, finder_value(key, kind, payload))
+        },
+        _ => {},
+    }
+}
+
+priv fn finder_parse(file: [u8], name: str) -> u64 needs { Native } fails { NotFound } {
+    let header = std.bytes.Reader.new(file)
+    if finder_word(mut header)? != 1 || finder_word(mut header)? != 0x42756431 { fail NotFound {} }
+    let offset = finder_word(mut header)?
+    let length = finder_word(mut header)?
+    if offset != finder_word(mut header)? || offset + 4 + length > file.len() { fail NotFound {} }
+    let root = file[offset + 4..offset + 4 + length]
+    let allocator = std.bytes.Reader.new(root)
+    let count = finder_word(mut allocator)?
+    if count < 3 || count > 65536 { fail NotFound {} }
+    // The block table is padded to a multiple of 256 entries before the TOC.
+    if allocator.seek(8 + ((count + 255) / 256) * 1024).is_none() { fail NotFound {} }
+    let table = root[8..8 + count * 4]
+    let db = std.bytes.Reader.new(finder_block(file, table, finder_database(mut allocator)?)?)
+    let first = finder_word(mut db)?
+    let _ = finder_word(mut db)?
+    let records = finder_word(mut db)?
+    let nodes = finder_word(mut db)?
+    if records > 100000 || nodes == 0 || nodes > 4096 { fail NotFound {} }
+
+    let target = std.utf16.utf8_to_utf16(name)
+    let result = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+    let attempts: u64 = 0
+    let pending: Vec<u64> = [first]
+    let seen = Vec.filled<bool>(count, false)
+    let budget: u64 = 16777216
+    // Internal nodes carry real records too. Each has one extra (rightmost)
+    // child in the header, followed by pairs of child IDs and records.
+    while !pending.is_empty() {
+        let id = pending.pop()?
+        if nodes == 0 || id >= count || seen[id] { fail NotFound {} }
+        nodes -= 1
+        seen[id] = true
+        let page = finder_block(file, table, id)?
+        if page.len() > budget { fail NotFound {} }
+        budget -= page.len()
+        let r = std.bytes.Reader.new(page)
+        let right = finder_word(mut r)?
+        let n = finder_word(mut r)?
+        if n > records { fail NotFound {} }
+        records -= n
+        if right != 0 {
+            if pending.len() + n + 1 > nodes { fail NotFound {} }
+            pending.push(right)
+        }
+        for _ in 0..n {
+            if right != 0 { pending.push(finder_word(mut r)?) }
+            finder_entry(mut r, target, result, mut attempts)?
+        }
+    }
+    if records != 0 || nodes != 0 { fail NotFound {} }
+    result
+}
+
+priv fn finder_read(dir: u64, name: u64) -> u64 needs { Native } {
+    // Darwin O_RDONLY | O_CLOEXEC | O_NOFOLLOW, with O_DIRECTORY on
+    // the containing directory and O_NONBLOCK on a possible FIFO.
+    let folder = Native.finder_open(Native.utf(dir, Native.sel(c"fileSystemRepresentation")), 0x01100100)
+    if folder < 0 { return 0 }
+    defer { let _ = Native.finder_close(folder) }
+    let fd = Native.finder_open_at(folder, c".DS_Store", 0x01000104)
+    if fd < 0 { return 0 }
+    defer { let _ = Native.finder_close(fd) }
+    // Darwin arm64 struct stat: st_mode at byte 4, st_size at 96.
+    let stat = Vec.filled<u64>(32, 0)
+    if Native.finder_stat(fd, mut stat) != 0 || ((stat[0] >> 32) & 0xf000) != 0x8000 { return 0 }
+    let size = stat[12]
+    if size < 36 || size > 8388608 { return 0 }
+    let file = Vec.filled<u8>(size, 0)
+    if Native.finder_read_fd(fd, mut file, size) != size.to_i64() { return 0 }
+    finder_parse(file, text_of(get(name, c"decomposedStringWithCanonicalMapping"))) ?? 0
+}
+
+/// A folder typically has one saved profile in its parent's store. Only use
+/// the local "." record when there is no parent entry; mixing the two can
+/// resurrect stale grouping or a different view.
+pub fn finder_records(dir: u64) -> u64 needs { Native } {
+    if get(dir, c"length") == 0 { return 0 }
+    let parent = get(dir, c"stringByDeletingLastPathComponent")
+    if get(parent, c"length") == 0 { parent = ns(".") }
+    let primary = finder_read(parent, get(dir, c"lastPathComponent"))
+    if get(primary, c"count") > 0 { return primary }
+    finder_read(dir, ns("."))
+}
+
+priv fn finder_fixture() -> Vec<u8> {
+    let b = Vec.filled<u8>(4100, 0)
+    b.put_u32_be(0, 1)
+    b.copy_from_str(4, "Bud1", 0, 4)
+    let header: Vec<u64> = [8, 12, 16]
+    for at in header { b.put_u32_be(at, 2048) }
+    b.put_u32_be(2052, 5)
+    b.put_u32_be(2060, 2048 + 11)
+    b.put_u32_be(2064, 64 + 5)
+    b.put_u32_be(2068, 128 + 7)
+    b.put_u32_be(2072, 256 + 8)
+    b.put_u32_be(2076, 512 + 8)
+    b.put_u32_be(3084, 1)
+    b[3088] = 4
+    b.copy_from_str(3089, "DSDB", 0, 4)
+    b.put_u32_be(3093, 1)
+    b.put_u32_be(68, 2)
+    b.put_u32_be(72, 1)
+    b.put_u32_be(76, 3)
+    b.put_u32_be(80, 3)
+    b.put_u32_be(84, 128)
+    b.put_u32_be(132, 4)
+    b.put_u32_be(140, 3)
+    let counts: Vec<u64> = [136, 264, 520]
+    let names: Vec<u64> = [144, 268, 524]
+    for at in counts { b.put_u32_be(at, 1) }
+    for at in names {
+        b.put_u32_be(at, 1)
+        b[at + 5] = 46
+    }
+    b.copy_from_str(150, "lsvpblob", 0, 8)
+    let xml = "<plist version=\"1.0\"><dict><key>x</key><true/></dict></plist>"
+    b.put_u32_be(158, xml.len().to_u32())
+    b.copy_from_str(162, xml, 0, xml.len())
+    b.copy_from_str(274, "GRP0ustr", 0, 8)
+    b.put_u32_be(282, 1)
+    b[287] = 65
+    b.copy_from_str(530, "vstltypelicn", 0, 12)
+    b
+}
+
+test "Finder reads internal records and both children for the requested name" {
+    provide { Native } {
+        let file = finder_fixture()
+        let dict = finder_parse(file, ".") ?? 0
+        assert get(dict, c"count") == 3
+        assert text_of(lookup(dict, "GRP0")) == "A"
+        assert text_of(lookup(dict, "vstl")) == "licn"
+        assert get(lookup(lookup(dict, "lsvp"), "x"), c"boolValue") != 0
+        assert get(finder_parse(file, "x") ?? 0, c"count") == 0
+        assert finder_value("icvp", "blob", std.bytes.of_str("<plist><array/></plist>")) == 0
+    }
+}
+
+test "Finder rejects truncated stores, cyclic children and oversized payloads" {
+    provide { Native } {
+        let file = finder_fixture()
+        let lengths: Vec<u64> = [0, 19, 2052, 4099]
+        let offsets: Vec<u64> = [8, 2052, 2068, 3093, 136, 158, 282]
+        for n in lengths { assert (finder_parse(file[0..n], ".") ?? 0) == 0 }
+        for at in offsets {
+            let broken = file.clone()
+            broken.put_u32_be(at, 0xffffffff)
+            assert (finder_parse(broken, ".") ?? 0) == 0
+        }
+        file.put_u32_be(132, 2)
+        assert (finder_parse(file, ".") ?? 0) == 0
+    }
+}

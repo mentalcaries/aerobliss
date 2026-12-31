@@ -18,35 +18,44 @@ priv fn extension(path: str) -> str {
 
 pub fn folder_files(path: str) -> u64 needs { Native } {
     let dir = get(ns(path), c"stringByDeletingLastPathComponent")
+    let prefs = get(Native.cls(c"NSUserDefaults"), c"standardUserDefaults")
+    let finder = send(prefs, c"persistentDomainForName:", ns("com.apple.finder"))
+    ordered_files(dir, preferred_order(finder_records(dir), finder))
+}
+
+priv fn ordered_files(dir: u64, order: FolderOrder) -> u64 needs { Native } {
+    let key = resource_key(order.field)
+    let regular = ns("NSURLIsRegularFileKey")
+    let symlink = ns("NSURLIsSymbolicLinkKey")
+    let keys = get(Native.cls(c"NSMutableArray"), c"array")
+    set(keys, c"addObject:", regular)
+    set(keys, c"addObject:", symlink)
+    if key != 0 { set(keys, c"addObject:", key) }
     let manager = get(Native.cls(c"NSFileManager"), c"defaultManager")
-    let names = Native.two(
-        manager,
-        Native.sel(c"contentsOfDirectoryAtPath:error:"),
-        dir,
-        0
-    )
-    let files = Native.send(Native.cls(c"NSMutableArray"), Native.sel(c"array"))
-    if names == 0 { return files }
-    let count = Native.send(names, Native.sel(c"count"))
-    for i in 0..count {
-        let name = Native.one(names, Native.sel(c"objectAtIndex:"), i)
-        if send(name, c"hasPrefix:", ns(".")) == 0 {
-            let full = Native.one(dir, Native.sel(c"stringByAppendingPathComponent:"), name)
-            if supported(text_of(full)) {
-                let attrs = Native.two(
-                    manager,
-                    Native.sel(c"attributesOfItemAtPath:error:"),
-                    full,
-                    0
-                )
-                let kind = Native.one(attrs, Native.sel(c"objectForKey:"), ns("NSFileType"))
-                if text_of(kind) == "NSFileTypeRegular" {
-                    let _ = Native.one(files, Native.sel(c"addObject:"), full)
-                }
-            }
-        }
+    let root = Native.two(Native.cls(c"NSURL"), Native.sel(c"fileURLWithPath:isDirectory:"), dir, 1)
+    let urls = Native.four(manager, Native.sel(c"contentsOfDirectoryAtURL:includingPropertiesForKeys:options:error:"), root, keys, 4, 0)
+    let files = get(Native.cls(c"NSMutableArray"), c"array")
+    let entries: Vec<MediaEntry> = []
+    let natural = Native.sel(c"localizedStandardCompare:")
+    let selector = if order.field == "kind" || key == 0 { natural } else { Native.sel(c"compare:") }
+    for i in 0..get(urls, c"count") {
+        let url = send(urls, c"objectAtIndex:", i)
+        let name = get(url, c"lastPathComponent")
+        if !supported(text_of(name)) { continue }
+        let props = Native.two(url, Native.sel(c"resourceValuesForKeys:error:"), keys, 0)
+        let is_regular = send(props, c"objectForKey:", regular)
+        if is_regular == 0 {
+            let attrs = Native.two(manager, Native.sel(c"attributesOfItemAtPath:error:"), get(url, c"path"), 0)
+            if text_of(lookup(attrs, "NSFileType")) != "NSFileTypeRegular" { continue }
+        } else if get(is_regular, c"boolValue") == 0 { continue }
+        if get(send(props, c"objectForKey:", symlink), c"boolValue") != 0 { continue }
+        let value = if key == 0 { name } else { send(props, c"objectForKey:", key) }
+        entries.push(MediaEntry { name, value })
     }
-    let _ = Native.one(files, Native.sel(c"sortUsingSelector:"), Native.sel(c"localizedStandardCompare:"))
+    entries.sort_by { a, b => compare_entries(a, b, selector, order.ascending, natural) }
+    for entry in entries {
+        set(files, c"addObject:", send(dir, c"stringByAppendingPathComponent:", entry.name))
+    }
     files
 }
 

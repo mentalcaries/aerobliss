@@ -62,23 +62,46 @@ priv fn preview_matches_disk(preview: u64, path: u64, snapshot: u64) -> bool nee
     disk != 0 && send(data, c"isEqualToData:", disk) != 0
 }
 
-// Scan after moving so new files and missing neighbors are handled as well.
-priv fn after_trash(files: u64, path: u64) -> u64 needs { Native } {
-    let previous: u64 = 0
-    for i in 0..get(files, c"count") {
-        let candidate = send(files, c"objectAtIndex:", i)
-        if send(candidate, c"isEqual:", path) != 0 { continue }
-        if send(candidate, c"localizedStandardCompare:", path) == 1 { return candidate }
-        previous = candidate
-    }
-    previous
+// A scan may still be pending. Recover the item's Finder position while it exists.
+priv fn trash_order(files: u64, path: u64) -> u64 needs { Native } {
+    if send(files, c"indexOfObject:", path) < get(files, c"count") { return files }
+    folder_files(text_of(path))
 }
 
-pub fn trash_current() needs { Native, Trash } {
+priv fn after_trash(files: u64, path: u64, wrap: bool) -> u64 needs { Native } {
+    let count = get(files, c"count")
+    let current = send(files, c"indexOfObject:", path)
+    if current < count {
+        for step in 1..count {
+            let i = current + step
+            // Without wrapping, walk back from the deleted item at the end.
+            let index = if i < count { i } else if wrap { i - count } else { count - step - 1 }
+            let candidate = send(files, c"objectAtIndex:", index)
+            if trash_snapshot(candidate) != 0 { return candidate }
+        }
+    }
+    // No surviving neighbor: include arrivals since the original scan.
+    let fresh = folder_files(text_of(path))
+    for i in 0..get(fresh, c"count") {
+        let candidate = send(fresh, c"objectAtIndex:", i)
+        if send(candidate, c"isEqual:", path) == 0 { return candidate }
+    }
+    0
+}
+
+priv fn remaining_files(files: u64, path: u64, next: u64) -> u64 needs { Native } {
+    if send(files, c"containsObject:", next) == 0 { return 0 }
+    let remaining = send(Native.cls(c"NSMutableArray"), c"arrayWithArray:", files)
+    set(remaining, c"removeObject:", path)
+    remaining
+}
+
+pub fn trash_current() needs { Native, Trash, Video } {
     let path = ref_for("path")
     if path == 0 || ref_for("pending") != 0 || !supported(text_of(path)) { return }
     let directory = parent_handle(path)
     if directory == 0 { trash_warning("Cannot verify the original folder."); return }
+    let files = trash_order(ref_for("files"), path)
     let snapshot = trash_snapshot(path)
     let matches = false
     if is_movie(text_of(path)) {
@@ -107,8 +130,9 @@ pub fn trash_current() needs { Native, Trash } {
     // into Trash without being allowed to enumerate or open that directory.
     // Keep the original identity and check the returned item only on Undo.
     remember_trash(path, get(result, c"path"), snapshot, directory)
-    let next = after_trash(folder_files(text_of(path)), path)
-    if next == 0 { empty_view() } else { open_file(text_of(next)) }
+    let defaults = get(Native.cls(c"NSUserDefaults"), c"standardUserDefaults")
+    let next = after_trash(files, path, send(defaults, c"boolForKey:", ns("NoWrap")) == 0)
+    if next == 0 { empty_view() } else { start(next, remaining_files(files, path, next)) }
 }
 
 priv fn remember_trash(path: u64, source: u64, snapshot: u64, directory: u64) needs { Native } {
@@ -222,6 +246,38 @@ test "undo refuses a substituted directory or symlink" {
     }
 }
 
+test "trash follows snapshot order, skips missing files and respects wrap" {
+    provide { Native, std.sys.Host } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let files = get(Native.cls(c"NSMutableArray"), c"array")
+        let first = ns(temp.join("z.jpg")?)
+        let middle = ns(temp.join("b.jpg")?)
+        let last = ns(temp.join("a.jpg")?)
+        let missing = ns(temp.join("missing.jpg")?)
+        for path in [first, middle, missing, last] {
+            set(files, c"addObject:", path)
+            if path != missing { std.sys.write_text(text_of(path), "")? }
+        }
+        assert trash_order(files, middle) == files
+        assert get(trash_order(0, middle), c"count") == 3
+        assert after_trash(files, middle, true) == last
+        assert after_trash(files, last, true) == first
+        assert after_trash(files, last, false) == middle
+        let remaining = remaining_files(files, middle, last)
+        assert get(remaining, c"count") == 3
+        assert get(remaining, c"firstObject") == first
+        assert get(remaining, c"lastObject") == last
+        assert send(remaining, c"containsObject:", middle) == 0
+        assert remaining_files(remaining, first, middle) == 0
+        let stale = send(Native.cls(c"NSArray"), c"arrayWithObject:", missing)
+        assert get(trash_order(stale, middle), c"count") == 3
+        assert after_trash(stale, missing, true) != 0
+    }
+}
+
 test "trash checks preview path and content against disk" {
     provide { Native, std.sys.Host } {
         let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
@@ -236,7 +292,7 @@ test "trash checks preview path and content against disk" {
         assert !preview_matches_disk(preview, path, trash_snapshot(path))
         store(preview, "bytes", send(Native.cls(c"NSData"), c"dataWithContentsOfFile:", path))
         assert preview_matches_disk(preview, path, trash_snapshot(path))
-        assert after_trash(folder_files(name), path) == 0
+        assert after_trash(folder_files(name), path, true) == 0
         std.sys.write_text(name, "other")?
         assert !preview_matches_disk(preview, path, trash_snapshot(path))
     }
@@ -257,8 +313,8 @@ test "trash undo rejects collisions and changed files, then restores exclusively
         let snapshot = trash_snapshot(source)
         assert snapshot != 0
         let files = folder_files(a)
-        assert text_of(after_trash(files, source)) == b
-        assert text_of(after_trash(files, destination)) == a
+        assert text_of(after_trash(files, source, true)) == b
+        assert text_of(after_trash(files, destination, true)) == a
         assert !exclusive_move(source, destination, snapshot)
         assert std.sys.Fs.read_text(b)? == "photo"
         let target = ns(temp.join("restored.mov")?)

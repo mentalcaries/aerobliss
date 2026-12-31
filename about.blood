@@ -1,0 +1,31 @@
+namespace viewer
+
+priv fn about_credits() -> u64 needs { Native } {
+    let style = get(get(Native.cls(c"NSMutableParagraphStyle"), c"new"), c"autorelease")
+    set(style, c"setAlignment:", 1)
+    let attributes = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+    store(attributes, "NSParagraphStyle", style)
+    store(attributes, "NSFont", Native.double_box(Native.cls(c"NSFont"), Native.sel(c"systemFontOfSize:"), 12.0))
+    store(attributes, "NSColor", get(Native.cls(c"NSColor"), c"labelColor"))
+    let title = ns("Created by mentalcaries\nBuilt with Blood and AppKit\nSource code: MIT License\n")
+    let init = Native.sel(c"initWithString:attributes:")
+    let credits = Native.two(get(Native.cls(c"NSMutableAttributedString"), c"alloc"), init, title, attributes)
+    store(attributes, "NSLink", send(Native.cls(c"NSURL"), c"URLWithString:", ns("https://github.com/mentalcaries/aerobliss")))
+    let link = Native.two(get(Native.cls(c"NSAttributedString"), c"alloc"), init, ns("View on GitHub"), attributes)
+    set(credits, c"appendAttributedString:", get(link, c"autorelease"))
+    get(credits, c"autorelease")
+}
+
+priv fn show_about() needs { Native } {
+    let bundle = get(Native.cls(c"NSBundle"), c"mainBundle")
+    let version = send(bundle, c"objectForInfoDictionaryKey:", ns("AeroBlissVersion"))
+    let options = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+    store(options, "ApplicationName", ns("AeroBliss"))
+    store(options, "ApplicationIcon", get(app(), c"applicationIconImage"))
+    store(options, "ApplicationVersion", if version == 0 { ns("0.1.0-beta.1") } else { version })
+    // Suppress the separate CFBundleVersion build number.
+    store(options, "Version", ns(""))
+    store(options, "Copyright", ns("© 2026 mentalcaries"))
+    store(options, "Credits", about_credits())
+    set(app(), c"orderFrontStandardAboutPanelWithOptions:", options)
+}

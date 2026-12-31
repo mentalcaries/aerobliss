@@ -2,6 +2,7 @@ namespace viewer
 
 pub extern service DefaultsRuntime {
     @c_symbol("pv_defaults_select") fn select_ptr() -> std.ffi.CFn<u64>
+    @c_symbol("pv_defaults_close") fn close_ptr() -> std.ffi.CFn<u64>
     @c_symbol("pv_defaults_result") fn result_ptr() -> std.ffi.CFn<u64>
     @c_symbol("pv_defaults_completion") fn completion_ptr() -> std.ffi.CFn<u64>
     fn symbol(handle: u64, name: std.ffi.CStr) -> u64 = "dlsym"
@@ -62,6 +63,7 @@ priv fn install_defaults() -> bool needs { Native, DefaultsRuntime } {
     let cls = Native.subclass(Native.cls(c"NSObject"), c"PVDefaultApps", 0)
     if cls == 0 { return false }
     assert Native.method(cls, Native.sel(c"selectImages:"), DefaultsRuntime.select_ptr().raw(), c"v@:@")
+    assert Native.method(cls, Native.sel(c"windowShouldClose:"), DefaultsRuntime.close_ptr().raw(), c"B@:@")
     assert Native.method(cls, Native.sel(c"defaultResult:"), DefaultsRuntime.result_ptr().raw(), c"v@:@")
     Native.register(cls)
     put("defaultsTarget", get(get(cls, c"new"), c"autorelease"))
@@ -74,23 +76,37 @@ priv fn install_defaults() -> bool needs { Native, DefaultsRuntime } {
 @c_fn("pv_defaults_completion")
 pub fn defaults_completion(_block: u64, error: u64) needs { Native } {
     // NSWorkspace may call back on a background queue. Only the main thread
-    // touches the queue of types, the results and AppKit controls.
+    // touches the queue of types and AppKit controls.
     let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
     let receiver = get(get(Native.cls(c"PVDefaultApps"), c"new"), c"autorelease")
     let _ = Native.three(receiver, Native.sel(c"performSelectorOnMainThread:withObject:waitUntilDone:"), Native.sel(c"defaultResult:"), error, 0)
     let _ = get(pool, c"drain")
 }
 
+priv fn skip_current_format(queue: u64, row: u64, handler: u64, viewer: u64) needs { Native } {
+    if send(handler, c"isEqual:", viewer) != 0 {
+        set(queue, c"removeObjectIdenticalTo:", row)
+    }
+}
+
 priv fn apply_next() needs { Native } {
     let queue = ref_for("defaultsQueue")
+    // A previous approval or an external change can affect later formats.
+    // Walk backwards so removing a row leaves the remaining indices valid.
+    let count = get(queue, c"count")
+    for i in 0..count {
+        let candidate = send(queue, c"objectAtIndex:", count - 1 - i)
+        skip_current_format(queue, candidate, handler_url(lookup(candidate, "type")), viewer_url())
+    }
     let row = get(queue, c"firstObject")
     if row == 0 {
-        let report = text_of(send(ref_for("defaultsResults"), c"componentsJoinedByString:", ns("\n")))
         put("defaultsQueue", 0)
-        put("defaultsResults", 0)
-        default_notice("Default image apps", report)
+        refresh_defaults("Changes saved.")
         return
     }
+    let name = text_of(lookup(row, "name"))
+    let left = get(queue, c"count") - 1
+    refresh_defaults("Waiting for macOS: $name · $left remaining after this")
     let block = get(ref_for("defaultsBlock"), c"bytes")
     let _ = Native.three(workspace(), Native.sel(c"setDefaultApplicationAtURL:toOpenContentType:completionHandler:"), viewer_url(), lookup(row, "type"), block)
 }
@@ -100,101 +116,211 @@ pub fn defaults_result(_target: u64, _cmd: u64, error: u64) needs { Native } {
     let queue = ref_for("defaultsQueue")
     let row = get(queue, c"firstObject")
     if row == 0 { return }
-    let name = text_of(lookup(row, "name"))
-    let status = if error != 0 {
-        text_of(get(error, c"localizedDescription"))
-    } else if send(handler_url(lookup(row, "type")), c"isEqual:", viewer_url()) != 0 {
-        "Aero Bliss"
-    } else {
-        "Change could not be verified"
+    let verified = error == 0 && send(handler_url(lookup(row, "type")), c"isEqual:", viewer_url()) != 0
+    if finish_format(queue, verified) { apply_next() }
+}
+
+// Keep can produce either an error or an unchanged handler. In both cases,
+// discard the rest of the batch; earlier approvals remain in effect.
+priv fn finish_format(queue: u64, verified: bool) -> bool needs { Native } {
+    if !verified {
+        let name = text_of(lookup(get(queue, c"firstObject"), "name"))
+        put("defaultsQueue", 0)
+        refresh_defaults("Stopped at $name. No further changes requested.")
+        return false
     }
-    set(ref_for("defaultsResults"), c"addObject:", ns("$name: $status"))
     set(queue, c"removeObjectAtIndex:", 0)
-    apply_next()
+    true
 }
 
 @c_fn("pv_defaults_select")
 pub fn defaults_select(_target: u64, _cmd: u64, button: u64) needs { Native } {
-    let rows = ref_for("defaultsRows")
-    for i in 0..get(rows, c"count") {
-        let box = lookup(send(rows, c"objectAtIndex:", i), "box")
-        if get(box, c"isEnabled") != 0 { set(box, c"setState:", get(button, c"tag")) }
-    }
-}
-
-priv fn add_format(view: u64, rows: u64, y: f64, name: str, identifier: str) needs { Native } {
-    let kind = send(Native.cls(c"UTType"), c"typeWithIdentifier:", ns(identifier))
-    let url = if kind == 0 { 0 } else { handler_url(kind) }
-    let current = if kind == 0 { "Unavailable" } else if url == 0 { "No default" } else {
-        text_of(get(get(url, c"lastPathComponent"), c"stringByDeletingPathExtension"))
-    }
-    let box = Native.three(Native.cls(c"NSButton"), Native.sel(c"checkboxWithTitle:target:action:"), ns(name), 0, 0)
-    let _ = Native.frame(box, Native.sel(c"setFrame:"), Rect { x: 0.0, y, w: 146.0, h: 24.0 })
-    if kind == 0 || send(url, c"isEqual:", viewer_url()) != 0 {
-        set(box, c"setEnabled:", 0)
-        if kind != 0 { set(box, c"setState:", 1) }
-    }
-    set(view, c"addSubview:", box)
-    let label = send(Native.cls(c"NSTextField"), c"labelWithString:", ns(current))
-    let _ = Native.frame(label, Native.sel(c"setFrame:"), Rect { x: 150.0, y, w: 200.0, h: 21.0 })
-    set(label, c"setToolTip:", get(url, c"path"))
-    set(view, c"addSubview:", label)
-    let row = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
-    store(row, "name", ns(name))
-    store(row, "type", kind)
-    store(row, "box", box)
-    set(rows, c"addObject:", row)
-}
-
-pub fn default_settings() needs { Native, DefaultsRuntime } {
-    if ref_for("defaultsQueue") != 0 {
-        let name = text_of(lookup(get(ref_for("defaultsQueue"), c"firstObject"), "name"))
-        default_notice("Updating default image apps", "Waiting for macOS to finish $name.")
+    if ref_for("defaultsQueue") != 0 { return }
+    if button == ref_for("defaultsDone") {
+        let _ = get(app(), c"stopModal")
         return
     }
-    if !install_defaults() || text_of(get(viewer_url(), c"pathExtension")) != "app" {
-        default_notice("Default apps unavailable", "Open Aero Bliss from its application bundle.")
-        return
+    refresh_defaults("")
+    let queue = format_queue(ref_for("defaultsRows"), button, ref_for("defaultsAll"))
+    if get(queue, c"count") == 0 { return }
+    put("defaultsQueue", queue)
+    apply_next()
+}
+
+@c_fn("pv_defaults_close")
+pub fn defaults_close(_target: u64, _cmd: u64, window: u64) -> bool needs { Native } {
+    if ref_for("defaultsQueue") == 0 && window == get(app(), c"modalWindow") {
+        let _ = get(app(), c"stopModal")
     }
-    let alert = get(get(Native.cls(c"NSAlert"), c"new"), c"autorelease")
-    set(alert, c"setMessageText:", ns("Open images with Aero Bliss"))
-    set(alert, c"setInformativeText:", ns("Choose formats to change. The current app appears beside each format. macOS may ask for confirmation for each change."))
-    let view = make_view(c"NSView", Rect { x: 0.0, y: 0.0, w: 350.0, h: 288.0 })
-    let rows = get(Native.cls(c"NSMutableArray"), c"array")
-    put("defaultsRows", rows)
-    add_format(view, rows, 262.0, "JPG / JPEG", "public.jpeg")
-    add_format(view, rows, 234.0, "PNG", "public.png")
-    add_format(view, rows, 206.0, "HEIC", "public.heic")
-    add_format(view, rows, 178.0, "HEIF", "public.heif")
-    add_format(view, rows, 150.0, "GIF", "com.compuserve.gif")
-    add_format(view, rows, 122.0, "TIF / TIFF", "public.tiff")
-    add_format(view, rows, 94.0, "BMP", "com.microsoft.bmp")
-    add_format(view, rows, 66.0, "WebP", "org.webmproject.webp")
-    add_format(view, rows, 38.0, "AVIF", "public.avif")
-    for tag in 0..2 {
-        let title = if tag == 1 { "Select All" } else { "Clear Selection" }
-        let button = Native.three(Native.cls(c"NSButton"), Native.sel(c"buttonWithTitle:target:action:"), ns(title), ref_for("defaultsTarget"), Native.sel(c"selectImages:"))
-        set(button, c"setTag:", tag)
-        let x = if tag == 1 { 0.0 } else { 140.0 }
-        let _ = Native.frame(button, Native.sel(c"setFrame:"), Rect { x, y: 0.0, w: 130.0, h: 32.0 })
-        set(view, c"addSubview:", button)
-    }
-    set(alert, c"setAccessoryView:", view)
-    set(alert, c"addButtonWithTitle:", ns("Apply"))
-    set(alert, c"addButtonWithTitle:", ns("Cancel"))
-    let response = get(alert, c"runModal")
-    put("defaultsRows", 0)
-    if response != 1000 { return }
+    false
+}
+
+priv fn format_queue(rows: u64, button: u64, all: u64) -> u64 needs { Native } {
     let queue = get(Native.cls(c"NSMutableArray"), c"array")
     for i in 0..get(rows, c"count") {
         let row = send(rows, c"objectAtIndex:", i)
-        let box = lookup(row, "box")
-        if get(box, c"isEnabled") != 0 && get(box, c"state") == 1 {
+        let action = lookup(row, "action")
+        if (button == all || button == action) && get(action, c"isEnabled") != 0 {
             set(queue, c"addObject:", row)
         }
     }
-    if get(queue, c"count") == 0 { return }
-    put("defaultsQueue", queue)
-    put("defaultsResults", get(Native.cls(c"NSMutableArray"), c"array"))
-    apply_next()
+    queue
+}
+
+priv fn refresh_defaults(status: str) needs { Native } {
+    let rows = ref_for("defaultsRows")
+    let pending = get(ref_for("defaultsQueue"), c"firstObject")
+    let count: u64 = 0
+    for i in 0..get(rows, c"count") {
+        let row = send(rows, c"objectAtIndex:", i)
+        let kind = lookup(row, "type")
+        let url = if kind == 0 { 0 } else { handler_url(kind) }
+        let current = if kind == 0 { "Unavailable" } else if url == 0 { "No default" } else {
+            text_of(get(get(url, c"lastPathComponent"), c"stringByDeletingPathExtension"))
+        }
+        let label = lookup(row, "current")
+        set(label, c"setStringValue:", ns(current))
+        set(label, c"setToolTip:", get(url, c"path"))
+        let available = kind != 0 && send(url, c"isEqual:", viewer_url()) == 0
+        if available { count += 1 }
+        let button = lookup(row, "action")
+        set(button, c"setEnabled:", flag(available && pending == 0))
+        set(button, c"setHidden:", flag(!available || row == pending))
+        let state = lookup(row, "state")
+        set(state, c"setHidden:", flag(available && row != pending))
+        set(state, c"setStringValue:", ns(if row == pending { "Waiting…" } else if kind == 0 { "—" } else { "✓ Default" }))
+    }
+    let all = ref_for("defaultsAll")
+    set(all, c"setEnabled:", flag(count > 0 && pending == 0))
+    set(all, c"setTitle:", ns("Set All ($count)"))
+    set(ref_for("defaultsDone"), c"setEnabled:", flag(pending == 0))
+    let summary = if count == 0 { "No remaining formats to change." } else if count == 1 {
+        "Set All may prompt once."
+    } else { "Set All may prompt up to $count times." }
+    set(ref_for("defaultsStatus"), c"setStringValue:", ns(if status.is_empty() { summary } else { status }))
+}
+
+priv fn format_label(view: u64, value: str, x: f64, y: f64, w: f64, bold: bool) -> u64 needs { Native } {
+    let label = send(Native.cls(c"NSTextField"), c"labelWithString:", ns(value))
+    if bold { set(label, c"setFont:", Native.double_box(Native.cls(c"NSFont"), Native.sel(c"boldSystemFontOfSize:"), 13.0)) }
+    set(label, c"setLineBreakMode:", 4)
+    place(view, label, Rect { x, y, w, h: 20.0 })
+    label
+}
+
+priv fn format_button(view: u64, title: str, x: f64, y: f64, w: f64) -> u64 needs { Native } {
+    let button = Native.three(Native.cls(c"NSButton"), Native.sel(c"buttonWithTitle:target:action:"), ns(title), ref_for("defaultsTarget"), Native.sel(c"selectImages:"))
+    place(view, button, Rect { x, y, w, h: 32.0 })
+    button
+}
+
+priv fn add_format(view: u64, rows: u64, name: str, description: str, identifier: str) needs { Native } {
+    let y = 398.0 - 38.0 * get(rows, c"count").to_f64()
+    let line = make_view(c"NSBox", Rect { x: 22.0, y: y + 30.0, w: 656.0, h: 1.0 })
+    set(line, c"setBoxType:", 2)
+    set(view, c"addSubview:", line)
+    let row = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+    store(row, "name", ns(name))
+    store(row, "type", send(Native.cls(c"UTType"), c"typeWithIdentifier:", ns(identifier)))
+    let _ = format_label(view, name, 26.0, y, 98.0, true)
+    let _ = format_label(view, description, 130.0, y, 237.0, false)
+    store(row, "current", format_label(view, "", 375.0, y, 150.0, false))
+    let state = format_label(view, "", 535.0, y, 144.0, true)
+    set(state, c"setAlignment:", 1)
+    store(row, "state", state)
+    let action = format_button(view, "Set as Default", 535.0, y - 5.0, 144.0)
+    set(action, c"setAccessibilityLabel:", ns("Set AeroBliss as default for $name"))
+    store(row, "action", action)
+    set(rows, c"addObject:", row)
+}
+
+priv fn defaults_panel(view: u64) needs { Native } {
+    let _ = format_label(view, "Choose which images open in AeroBliss from Finder.", 24.0, 500.0, 655.0, true)
+    let note = format_label(view, "macOS may ask once per format. Choosing Keep stops the remaining requests.", 24.0, 478.0, 655.0, false)
+    set(note, c"setTextColor:", get(Native.cls(c"NSColor"), c"secondaryLabelColor"))
+    let _ = format_label(view, "Format", 26.0, 436.0, 98.0, true)
+    let _ = format_label(view, "Description", 130.0, 436.0, 237.0, true)
+    let _ = format_label(view, "Opens with", 375.0, 436.0, 150.0, true)
+    let rows = get(Native.cls(c"NSMutableArray"), c"array")
+    add_format(view, rows, "JPG / JPEG", "Camera photos and web images", "public.jpeg")
+    add_format(view, rows, "PNG", "Screenshots and graphics", "public.png")
+    add_format(view, rows, "HEIC", "iPhone and iPad photos", "public.heic")
+    add_format(view, rows, "HEIF", "High-efficiency images", "public.heif")
+    add_format(view, rows, "GIF", "Short animations and graphics", "com.compuserve.gif")
+    add_format(view, rows, "TIF / TIFF", "Scans and print images", "public.tiff")
+    add_format(view, rows, "BMP", "Windows bitmaps", "com.microsoft.bmp")
+    add_format(view, rows, "WebP", "Compressed web images", "org.webmproject.webp")
+    add_format(view, rows, "AVIF", "High-quality web photos", "public.avif")
+    put("defaultsRows", rows)
+    put("defaultsStatus", format_label(view, "", 24.0, 30.0, 400.0, false))
+    put("defaultsAll", format_button(view, "Set All", 435.0, 24.0, 136.0))
+    let done = format_button(view, "Done", 577.0, 24.0, 101.0)
+    set(done, c"setKeyEquivalent:", ns("\r"))
+    put("defaultsDone", done)
+    refresh_defaults("")
+}
+
+pub fn default_settings() needs { Native, DefaultsRuntime } {
+    if ref_for("defaultsRows") != 0 || ref_for("defaultsQueue") != 0 { return }
+    if !install_defaults() || text_of(get(viewer_url(), c"pathExtension")) != "app" {
+        default_notice("Default apps unavailable", "Open AeroBliss from its application bundle.")
+        return
+    }
+    let win = Native.window(get(Native.cls(c"NSWindow"), c"alloc"), Native.sel(c"initWithContentRect:styleMask:backing:defer:"), Rect { x: 0.0, y: 0.0, w: 700.0, h: 540.0 }, 3, 2, 0)
+    set(win, c"setReleasedWhenClosed:", 0)
+    set(win, c"setTitle:", ns("Default Photo Viewer"))
+    set(win, c"setDelegate:", ref_for("defaultsTarget"))
+    defaults_panel(get(win, c"contentView"))
+    let _ = get(win, c"center")
+    let _ = send(app(), c"runModalForWindow:", win)
+    set(win, c"orderOut:", 0)
+    clear_defaults_panel()
+    let _ = get(win, c"release")
+}
+
+priv fn clear_defaults_panel() needs { Native } {
+    for key in ["defaultsRows", "defaultsStatus", "defaultsAll", "defaultsDone"] { put(key, 0) }
+}
+
+test "default viewer offers only images and stops a batch on Keep" {
+    provide { Native, DefaultsRuntime } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let _ = app()
+        assert install_defaults()
+        let request_pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defaults_panel(make_view(c"NSView", Rect { x: 0.0, y: 0.0, w: 700.0, h: 540.0 }))
+        let rows = ref_for("defaultsRows")
+        let all = ref_for("defaultsAll")
+        assert get(rows, c"count") == 9
+        for i in 0..9u64 {
+            let row = send(rows, c"objectAtIndex:", i)
+            let type = lookup(row, "type")
+            assert send(type, c"conformsToType:", send(Native.cls(c"UTType"), c"typeWithIdentifier:", ns("public.image"))) != 0
+            set(lookup(row, "action"), c"setEnabled:", flag(i < 3))
+        }
+        let first = lookup(get(rows, c"firstObject"), "action")
+        assert get(format_queue(rows, first, all), c"count") == 1
+        let queue = format_queue(rows, all, all)
+        assert get(queue, c"count") == 3
+        put("defaultsQueue", queue)
+        let _ = get(request_pool, c"drain")
+        assert finish_format(queue, true)
+        assert get(queue, c"count") == 2
+        let png = get(queue, c"firstObject")
+        let heic = get(queue, c"lastObject")
+        skip_current_format(queue, heic, viewer_url(), viewer_url())
+        skip_current_format(queue, png, 0, viewer_url())
+        assert get(queue, c"count") == 1 && get(queue, c"firstObject") == png
+        refresh_defaults("Waiting")
+        assert get(all, c"isEnabled") == 0 && get(first, c"isEnabled") == 0
+        assert !finish_format(queue, false)
+        assert ref_for("defaultsQueue") == 0
+        assert text_of(get(ref_for("defaultsStatus"), c"stringValue")).contains("Stopped at PNG")
+        assert get(ref_for("defaultsDone"), c"isEnabled") != 0
+        put("defaultsQueue", format_queue(rows, all, all))
+        defaults_result(0, 0, boxed(1))
+        assert ref_for("defaultsQueue") == 0
+        clear_defaults_panel()
+    }
 }

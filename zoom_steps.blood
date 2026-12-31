@@ -38,7 +38,7 @@ priv fn magnify_at_center(scroll: u64, scale: f64) needs { Native } {
     Native.magnify(scroll, Native.sel(c"setMagnification:centeredAtPoint:"), scale, center)
 }
 
-priv fn zoom_timer(seconds: f64, repeating: bool) -> u64 needs { Native } {
+priv fn action_timer(seconds: f64, repeating: bool) -> u64 needs { Native } {
     Native.timer(Native.cls(c"NSTimer"), Native.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), seconds, ref_for("target"), Native.sel(c"viewerAction:"), 0, flag(repeating))
 }
 
@@ -100,7 +100,7 @@ priv fn show_zoom_hint() needs { Native } {
     set(hint, c"setHidden:", 0)
     Native.real(hint, Native.sel(c"setAlphaValue:"), 1.0)
     let _ = get(ref_for("zoomHintTimer"), c"invalidate")
-    put("zoomHintTimer", zoom_timer(0.65, false))
+    put("zoomHintTimer", action_timer(0.65, false))
 }
 
 priv fn end_zoom(scale: f64, tag: u64) needs { Native } {
@@ -147,7 +147,7 @@ priv fn animate_zoom(tag: u64, scale: f64) needs { Native } {
     put("zoomFrom", toolbar_value(current))
     put("zoomTo", toolbar_value(scale))
     put("zoomStart", toolbar_value(Native.now()))
-    put("zoomTimer", zoom_timer(1.0 / 120.0, true))
+    put("zoomTimer", action_timer(1.0 / 120.0, true))
 }
 
 priv fn request_percent(percent: u64) needs { Native } {

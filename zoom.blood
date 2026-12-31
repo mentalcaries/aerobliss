@@ -191,8 +191,8 @@ pub fn configure_zoom(scroll: u64, image: u64, target: u64) needs { Native, Zoom
     set(image, c"setImageScaling:", 2)
     set(scroll, c"setDocumentView:", image)
     set(scroll, c"setScrollerStyle:", 1)
-    set(scroll, c"setHasHorizontalScroller:", 1)
-    set(scroll, c"setHasVerticalScroller:", 1)
+    set(scroll, c"setHasHorizontalScroller:", 0)
+    set(scroll, c"setHasVerticalScroller:", 0)
 
     if send(target, c"respondsToSelector:", Native.sel(c"pvZoomClick:")) == 0 {
         let cls = get(target, c"class")

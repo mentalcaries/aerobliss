@@ -120,8 +120,8 @@ priv fn draw_toolbar(progress: f64) needs { Native } {
         }
     }
     if movie { movie_controls(w) }
-    set(photo, c"setHidden:", flag(movie))
-    set(video, c"setHidden:", flag(!movie))
+    set(photo, c"setHidden:", flag(movie || ref_for("path") == 0))
+    set(video, c"setHidden:", flag(!movie || ref_for("path") == 0))
 }
 
 @c_fn("pv_transport_resize")

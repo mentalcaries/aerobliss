@@ -1,0 +1,234 @@
+namespace viewer
+
+priv extern service LandingRuntime {
+    fn random(limit: u32) -> u32 = "arc4random_uniform"
+    @c_symbol("pv_drag_enter") fn enter_ptr() -> std.ffi.CFn<u64>
+    @c_symbol("pv_drop") fn drop_ptr() -> std.ffi.CFn<u64>
+    @c_symbol("pv_focus_bounds") fn bounds_ptr() -> std.ffi.CFn<u64>
+    @c_symbol("pv_focus_mask") fn mask_ptr() -> std.ffi.CFn<u64>
+    fn rounded(cls: u64, sel: u64, move bounds: Rect, x: f64, y: f64) -> u64 = "objc_msgSend"
+}
+
+// Borderless buttons otherwise get a focus ring around just the text cell.
+@c_fn("pv_focus_bounds")
+pub fn focus_bounds(button: u64, _cmd: u64) -> Rect needs { Native } {
+    Native.bounds(button, Native.sel(c"bounds"))
+}
+
+@c_fn("pv_focus_mask")
+pub fn focus_mask(button: u64, _cmd: u64) needs { Native, LandingRuntime } {
+    let bounds = Native.bounds(button, Native.sel(c"bounds"))
+    let radius = bounds.h / 2.0
+    let path = LandingRuntime.rounded(Native.cls(c"NSBezierPath"), Native.sel(c"bezierPathWithRoundedRect:xRadius:yRadius:"), bounds, radius, radius)
+    let _ = get(path, c"fill")
+}
+
+priv fn landscape_name(castara: bool) -> str {
+    if castara { "castara" } else { "pigeon-point" }
+}
+
+priv fn landscape(welcome: bool) -> u64 needs { Native } {
+    let name = landscape_name(ref_for("castara") != 0)
+    let bundle = get(Native.cls(c"NSBundle"), c"mainBundle")
+    let file = Native.two(bundle, Native.sel(c"pathForResource:ofType:"), ns(if welcome { "$name-welcome" } else { name }), ns(if welcome { "jpg" } else { "jpeg" }))
+    if file == 0 { return 0 }
+    get(send(get(Native.cls(c"NSImage"), c"alloc"), c"initWithContentsOfFile:", file), c"autorelease")
+}
+
+priv fn place(parent: u64, view: u64, frame: Rect) needs { Native } {
+    let _ = Native.frame(view, Native.sel(c"setFrame:"), frame)
+    set(view, c"setAutoresizingMask:", 45)
+    set(parent, c"addSubview:", view)
+}
+
+priv fn brand_label(parent: u64, title: str, y: f64, size: f64, bold: bool, color: u64) needs { Native } {
+    let field = send(Native.cls(c"NSTextField"), c"labelWithString:", ns(title))
+    let font = if bold { Native.sel(c"boldSystemFontOfSize:") } else { Native.sel(c"systemFontOfSize:") }
+    set(field, c"setFont:", Native.double_box(Native.cls(c"NSFont"), font, size))
+    set(field, c"setAlignment:", 1)
+    set(field, c"setTextColor:", color)
+    let w = Native.bounds(parent, Native.sel(c"bounds")).w
+    place(parent, field, Rect { x: w / 2.0 - 200.0, y, w: 400.0, h: size + 10.0 })
+}
+
+priv fn brand_button(parent: u64, title: str, tag: u64, y: f64) needs { Native } {
+    let cls = if tag == 33 { Native.cls(c"NSButton") } else { Native.cls(c"PVPrimaryButton") }
+    let button = get(get(cls, c"new"), c"autorelease")
+    set(button, c"setTitle:", ns(title))
+    set(button, c"setTarget:", ref_for("target"))
+    set(button, c"setAction:", Native.sel(c"viewerAction:"))
+    set(button, c"setTag:", tag)
+    set(button, c"setControlSize:", 3)
+    set(button, c"setBordered:", 0)
+    set(button, c"setFont:", Native.double_box(Native.cls(c"NSFont"), Native.sel(c"systemFontOfSize:"), 16.0))
+    if tag == 33 {
+        set(button, c"setKeyEquivalent:", ns("\u{1b}"))
+    } else {
+        set(button, c"setWantsLayer:", 1)
+        let layer = get(button, c"layer")
+        Native.real(layer, Native.sel(c"setCornerRadius:"), 22.0)
+        set(layer, c"setBackgroundColor:", get(get(Native.cls(c"NSColor"), c"systemBlueColor"), c"CGColor"))
+        set(button, c"setContentTintColor:", get(Native.cls(c"NSColor"), c"whiteColor"))
+        set(button, c"setFont:", Native.double_box(Native.cls(c"NSFont"), Native.sel(c"boldSystemFontOfSize:"), 16.0))
+        if tag == 11 { set(button, c"setKeyEquivalent:", ns("\r")) }
+    }
+    let w = Native.bounds(parent, Native.sel(c"bounds")).w
+    place(parent, button, Rect { x: w / 2.0 - 146.0, y, w: 292.0, h: 44.0 })
+}
+
+priv fn brand_icon(parent: u64, y: f64) needs { Native } {
+    let w = Native.bounds(parent, Native.sel(c"bounds")).w
+    let icon = send(Native.cls(c"NSImageView"), c"imageViewWithImage:", get(app(), c"applicationIconImage"))
+    set(icon, c"setImageScaling:", 3)
+    place(parent, icon, Rect { x: w / 2.0 - 57.0, y, w: 114.0, h: 114.0 })
+}
+
+priv fn show_welcome() needs { Native } {
+    let win = Native.window(get(Native.cls(c"NSWindow"), c"alloc"), Native.sel(c"initWithContentRect:styleMask:backing:defer:"), Rect { x: 0.0, y: 0.0, w: 600.0, h: 650.0 }, 32775, 2, 0)
+    put("welcome", win)
+    set(win, c"setReleasedWhenClosed:", 0)
+    let _ = get(win, c"release")
+    set(win, c"setDelegate:", ref_for("delegate"))
+    set(win, c"setTitle:", ns("Welcome to AeroBliss"))
+    set(win, c"setTitleVisibility:", 1)
+    set(win, c"setTitlebarAppearsTransparent:", 1)
+    set(win, c"setAppearance:", send(Native.cls(c"NSAppearance"), c"appearanceNamed:", ns("NSAppearanceNameAqua")))
+    let colors = Native.cls(c"NSColor")
+    set(win, c"setBackgroundColor:", get(colors, c"whiteColor"))
+    let content = get(win, c"contentView")
+    let hero = make_view(c"NSImageView", Rect { x: 0.0, y: 318.0, w: 600.0, h: 332.0 })
+    set(hero, c"setImageScaling:", 1)
+    set(hero, c"setImage:", landscape(true))
+    set(content, c"addSubview:", hero)
+    brand_icon(content, 319.0)
+    brand_label(content, "Welcome to AeroBliss", 278.0, 29.0, true, get(colors, c"labelColor"))
+    brand_label(content, "Make AeroBliss your default photo viewer", 231.0, 16.0, false, get(colors, c"darkGrayColor"))
+    brand_label(content, "to open images directly from Finder.", 209.0, 16.0, false, get(colors, c"darkGrayColor"))
+    brand_button(content, "Set as Default Viewer…", 32, 124.0)
+    brand_button(content, "Not Now", 33, 61.0)
+    let _ = get(win, c"center")
+    set(win, c"makeKeyAndOrderFront:", 0)
+}
+
+priv fn finish_welcome() needs { Native } {
+    if ref_for("welcome") == 0 { return }
+    store(get(Native.cls(c"NSUserDefaults"), c"standardUserDefaults"), "WelcomeComplete", boxed(1))
+    show_landing()
+    set(ref_for("win"), c"makeKeyAndOrderFront:", 0)
+    set(ref_for("welcome"), c"orderOut:", 0)
+    put("welcome", 0)
+}
+
+@c_fn("pv_close_welcome")
+pub fn close_welcome(_delegate: u64, _cmd: u64, window: u64) -> bool needs { Native } {
+    if window != ref_for("welcome") { return true }
+    finish_welcome()
+    false
+}
+
+// AppKit delivers initial Finder URLs before applicationDidFinishLaunching.
+@c_fn("pv_launched")
+pub fn launched(_delegate: u64, _cmd: u64, _note: u64) needs { Native, LandingRuntime } {
+    let button = Native.subclass(Native.cls(c"NSButton"), c"PVPrimaryButton", 0)
+    assert Native.method(button, Native.sel(c"focusRingMaskBounds"), LandingRuntime.bounds_ptr().raw(), c"{CGRect={CGPoint=dd}{CGSize=dd}}@:")
+    assert Native.method(button, Native.sel(c"drawFocusRingMask"), LandingRuntime.mask_ptr().raw(), c"v@:")
+    Native.register(button)
+    let cls = Native.subclass(Native.cls(c"NSView"), c"PVLanding", 0)
+    assert Native.method(cls, Native.sel(c"draggingEntered:"), LandingRuntime.enter_ptr().raw(), c"Q@:@")
+    assert Native.method(cls, Native.sel(c"performDragOperation:"), LandingRuntime.drop_ptr().raw(), c"B@:@")
+    Native.register(cls)
+    if ref_for("path") != 0 { return }
+    put("castara", if LandingRuntime.random(2) == 1 { boxed(1) } else { 0 })
+    if !disabled("WelcomeComplete") { show_welcome(); return }
+    show_landing()
+    set(ref_for("win"), c"makeKeyAndOrderFront:", 0)
+}
+
+priv fn dropped_path(info: u64) -> str needs { Native } {
+    let board = get(info, c"draggingPasteboard")
+    let url = send(Native.cls(c"NSURL"), c"URLFromPasteboard:", board)
+    if get(url, c"isFileURL") == 0 || get(url, c"hasDirectoryPath") != 0 { return "" }
+    let host = text_of(get(url, c"host"))
+    if !host.is_empty() && host != "localhost" { return "" }
+    let path = text_of(get(url, c"path"))
+    if supported(path) { path } else { "" }
+}
+
+@c_fn("pv_drag_enter")
+pub fn drag_enter(_view: u64, _cmd: u64, info: u64) -> u64 needs { Native } {
+    flag(!dropped_path(info).is_empty())
+}
+
+@c_fn("pv_drop")
+pub fn drop_file(_view: u64, _cmd: u64, info: u64) -> bool needs { Native } {
+    let path = dropped_path(info)
+    if path.is_empty() { return false }
+    open_file(path)
+    true
+}
+
+priv fn landing_view(frame: Rect) -> u64 needs { Native } {
+    let view = make_view(c"PVLanding", frame)
+    set(view, c"registerForDraggedTypes:", send(Native.cls(c"NSArray"), c"arrayWithObject:", ns("public.file-url")))
+    set(view, c"setAutoresizingMask:", 18)
+    set(view, c"setWantsLayer:", 1)
+    let photo = get(Native.cls(c"CALayer"), c"layer")
+    let _ = Native.frame(photo, Native.sel(c"setFrame:"), frame)
+    set(photo, c"setAutoresizingMask:", 18)
+    set(photo, c"setContentsGravity:", ns("resizeAspectFill"))
+    set(photo, c"setMasksToBounds:", 1)
+    set(get(view, c"layer"), c"setBackgroundColor:", get(get(Native.cls(c"NSColor"), c"blackColor"), c"CGColor"))
+    set(get(view, c"layer"), c"addSublayer:", photo)
+    put("landscape", photo)
+    let center = frame.h / 2.0
+    let white = get(Native.cls(c"NSColor"), c"whiteColor")
+    brand_icon(view, center + 9.0)
+    brand_label(view, "AeroBliss", center - 34.0, 32.0, true, white)
+    brand_label(view, "Drop a photo or video here", center - 69.0, 17.0, false, white)
+    brand_button(view, "Open Photo or Video…", 11, center - 127.0)
+    view
+}
+
+priv fn paint_landscape(fade: bool) needs { Native } {
+    let layer = ref_for("landscape")
+    let image = Native.three(landscape(false), Native.sel(c"CGImageForProposedRect:context:hints:"), 0, 0, 0)
+    let txn = Native.cls(c"CATransaction")
+    let _ = get(txn, c"begin")
+    set(txn, c"setDisableActions:", 1)
+    if fade {
+        let transition = get(Native.cls(c"CATransition"), c"animation")
+        set(transition, c"setType:", ns("fade"))
+        Native.real(transition, Native.sel(c"setDuration:"), 1.2)
+        let _ = Native.two(layer, Native.sel(c"addAnimation:forKey:"), transition, ns("transition"))
+    }
+    set(layer, c"setContents:", image)
+    Native.opacity(layer, Native.sel(c"setOpacity:"), 0.54)
+    let _ = get(txn, c"commit")
+}
+
+priv fn change_landscape() needs { Native } {
+    if ref_for("landing") == 0 || reduce_motion() || get(ref_for("win"), c"occlusionState") & 2 == 0 { return }
+    put("castara", if ref_for("castara") == 0 { boxed(1) } else { 0 })
+    paint_landscape(!disabled("NoFade"))
+}
+
+priv fn show_landing() needs { Native } {
+    if ref_for("landing") != 0 { return }
+    for key in ["scroll", "spare", "photoStrip", "transport"] { set(ref_for(key), c"setHidden:", 1) }
+    let content = get(ref_for("win"), c"contentView")
+    let view = landing_view(Native.bounds(content, Native.sel(c"bounds")))
+    put("landing", view)
+    set(content, c"addSubview:", view)
+    paint_landscape(false)
+    put("landscapeTimer", action_timer(20.0, true))
+}
+
+priv fn hide_landing() needs { Native } {
+    if ref_for("welcome") != 0 {
+        set(ref_for("welcome"), c"orderOut:", 0)
+        put("welcome", 0)
+    }
+    let _ = get(ref_for("landscapeTimer"), c"invalidate")
+    let _ = get(ref_for("landing"), c"removeFromSuperview")
+    for key in ["landscapeTimer", "landscape", "landing"] { put(key, 0) }
+}

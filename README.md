@@ -1,14 +1,22 @@
-# Aero Bliss
+# <img src="art/Viewer.png" width="64" height="64" align="middle" alt=""> AeroBliss
 
-Aero Bliss is a lightweight photo and video viewer for **macOS 15+ on Apple Silicon**. Open a photo from Finder and use the arrow keys to browse its folder. There’s no library to import or organize.
+AeroBliss is a lightweight photo and video viewer for **macOS 15+ on Apple Silicon**. Open a photo from Finder and use the arrow keys to browse its folder. There’s no library to import or organize.
 
-![Aero Bliss displaying a lakeside cabin in the mountains, with navigation and editing controls below the photo](docs/screenshots/photo.jpg)
+![AeroBliss displaying a lakeside cabin in the mountains, with navigation and editing controls below the photo](docs/screenshots/photo.jpg)
 
 The classic Windows picture viewers inspired the way you browse. The name pays tribute to Windows 7’s **Aero** interface and **Bliss**, the green hillside on the Windows XP desktop.
 
+## Installing the beta
+
+Open `AeroBliss-0.1.0-beta.1.dmg`, drag **AeroBliss** into **Applications**, then eject the disk image. Launch the app from Applications. No developer tools are needed.
+
+**This beta is ad-hoc signed and has not been notarized by Apple.** macOS may block the first launch. See the [installation guide](docs/installation.md) for checksum verification and Apple’s guidance.
+
 ## Browsing a folder
 
-Choose **Open With → Aero Bliss** in Finder, or press **⌘O** in the app. Files appear in natural filename order, so `Photo 2` comes before `Photo 10`. Reopen a file to refresh the folder after adding or removing items elsewhere.
+Choose **Open With → AeroBliss** in Finder, or press **⌘O** in the app. AeroBliss uses Finder’s saved folder order when available, then the defaults for the view. It recognizes Name, Kind, Size, Date Modified, Date Created and Date Added. If the order is unclear, it uses natural filename order (`Photo 2` before `Photo 10`).
+
+Finder can take time to save changes. Grouped views, manually placed icons and different windows showing the same folder can differ from AeroBliss. Reopen a file to refresh the folder order. AeroBliss reads saved settings locally without asking for control of Finder.
 
 The toolbar changes with the file. Previous, Play and Next stay in the same place. On photos, Play starts a slideshow that skips videos. Videos open paused on the first frame, with a timeline, volume and mute controls.
 
@@ -25,7 +33,11 @@ The toolbar changes with the file. Previous, Play and Next stay in the same plac
 - **Rotation.** Turning a photo **saves the change to disk** when its orientation can be updated losslessly. By default, the whole photo stays visible after a turn. Choose **Restore previous zoom** to return to the detail you were inspecting.
 - **Undo.** Press **⌘Z** to reverse the most recent rotation or move to Trash in the current session. Restoring a file requires its original path to be free. If macOS blocks access to Trash, use **Put Back** in Finder.
 
-Open **Settings** with **⌘,** to change scaling, rotation, transitions and slideshow speed. macOS remembers your choices between launches. To make the app your default, move it to Applications and choose **Set Aero Bliss as Default…**. Only the image types you select are affected.
+The first time you launch AeroBliss without a file, choose **Not Now** to start browsing immediately, or **Set as Default Viewer…** to review your current image apps. Change one format at a time or choose **Set All** for the remaining formats. macOS may ask for confirmation per format. Choosing Keep stops the remaining requests and leaves earlier approvals in place. Video associations stay untouched. Opening a file directly skips the welcome screen.
+
+Drop a photo or video into the empty window or press **⌘O**. While the window is empty, it alternates between Pigeon Point and Castara every 20 seconds unless Reduce Motion is enabled.
+
+Open **Settings** with **⌘,** to change scaling, rotation, transitions and slideshow speed, or revisit **Set AeroBliss as Default…**.
 
 ## Keyboard shortcuts
 
@@ -53,11 +65,17 @@ Install Blood **0.0.26** and the Xcode Command Line Tools, then run:
 
 ```sh
 make app
-open "build/Aero Bliss.app"
+open build/AeroBliss.app
 ```
 
-The Makefile uses `~/.blood/bin/blood` by default. The local build is ad-hoc signed. Public distribution requires Developer ID signing and notarization.
+The Makefile uses `~/.blood/bin/blood` by default. To package the app, run `make release`. It creates the DMG and checksum in `dist/` without publishing them. Packaging needs Python 3 with `venv` and `pip`. The first run downloads the pinned packaging tools from PyPI into `~/Library/Caches/AeroBliss/`.
 
 Run `blood check`, `blood lint` and `blood test --engine native` in a logged-in macOS session. With FFmpeg installed, `make sample` creates a short video for testing playback.
+
+## Privacy and license
+
+AeroBliss processes files locally. This beta has no telemetry, accounts or automatic update checks. See [security and privacy](SECURITY.md) for details and how to report a vulnerability.
+
+Source code © 2026 [mentalcaries](https://github.com/mentalcaries), released under the [MIT License](LICENSE). The AeroBliss name, icon and photographs of Pigeon Point and Castara are reserved separately.
 
 <sub>Screenshot photography from Unsplash: [alpine lake](https://images.unsplash.com/photo-1470770841072-f978cf4d019e), [red fox](https://images.unsplash.com/photo-1474511320723-9a56873867b5) and [coast](https://images.unsplash.com/photo-1505142468610-359e7d316be0). The video preview pans across the coastal photograph.</sub>

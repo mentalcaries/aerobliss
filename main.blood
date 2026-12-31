@@ -18,7 +18,7 @@ priv fn playback_key(event: u64) -> bool needs { Native } {
     if get(event, c"type") != 10 || get(event, c"keyCode") != 49 { return false }
     if get(event, c"modifierFlags") & 0x9e0000 != 0 { return false }
     let win = ref_for("win")
-    if win == 0 || get(app(), c"modalWindow") != 0 { return false }
+    if win == 0 || ref_for("path") == 0 || get(app(), c"modalWindow") != 0 { return false }
     route_space(event, win)
 }
 
@@ -81,24 +81,57 @@ priv fn canvas(content: u64, target: u64) needs { Native, ZoomRuntime } {
     let scroll = photo_surface(content, target)
     put("scroll", scroll)
     put("image", get(scroll, c"documentView"))
-    let prompt = Native.three(Native.cls(c"NSButton"), Native.sel(c"buttonWithTitle:target:action:"), ns("Open Photo or Video…"), target, Native.sel(c"viewerAction:"))
-    set(prompt, c"setTag:", 11)
-    let _ = Native.frame(prompt, Native.sel(c"setFrame:"), Rect { x: 370.0, y: 340.0, w: 220.0, h: 34.0 })
-    set(prompt, c"setAutoresizingMask:", 45)
-    set(content, c"addSubview:", prompt)
-    put("prompt", prompt)
+    set(scroll, c"setHidden:", 1)
+}
+
+// Only import the viewer's own settings. Leave the old app's domain intact.
+priv fn migrate_preferences(current: u64, previous: u64) needs { Native } {
+    if lookup(current, "MigratedPhotoViewer") != 0 { return }
+    for key in ["PhotoScaling", "FitAfterRotation", "NoFade", "NoWrap", "NoVideo", "FastSlides", "NoTurn"] {
+        let value = lookup(previous, key)
+        if lookup(current, key) == 0 && send(value, c"isKindOfClass:", Native.cls(c"NSNumber")) != 0 {
+            store(current, key, value)
+        }
+    }
+    store(current, "MigratedPhotoViewer", boxed(1))
+}
+
+test "migration copies only missing viewer settings once including false" {
+    provide { Native } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let old = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+        let current = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+        store(old, "FitAfterRotation", boxed(0))
+        store(old, "PhotoScaling", boxed(2))
+        store(old, "NoWrap", ns("invalid"))
+        store(old, "Other", boxed(1))
+        store(current, "PhotoScaling", boxed(1))
+        migrate_preferences(current, old)
+        assert lookup(current, "FitAfterRotation") != 0
+        assert get(lookup(current, "FitAfterRotation"), c"boolValue") == 0
+        assert get(lookup(current, "PhotoScaling"), c"integerValue") == 1
+        assert lookup(current, "Other") == 0 && lookup(current, "NoWrap") == 0
+        store(old, "NoTurn", boxed(1))
+        migrate_preferences(current, old)
+        assert lookup(current, "NoTurn") == 0
+    }
 }
 
 pub fn main() {
     provide { Native, DelegateRuntime, ZoomRuntime, ApplicationRuntime, std.sys.Host } {
         let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
         let application = viewer_app()
+        let preferences = get(Native.cls(c"NSUserDefaults"), c"standardUserDefaults")
+        if lookup(preferences, "MigratedPhotoViewer") == 0 {
+            migrate_preferences(preferences, send(preferences, c"persistentDomainForName:", ns("app.photoviewer.PhotoViewer")))
+        }
         let defaults = Native.two(Native.cls(c"NSDictionary"), Native.sel(c"dictionaryWithObject:forKey:"), boxed(1), ns("FitAfterRotation"))
-        set(get(Native.cls(c"NSUserDefaults"), c"standardUserDefaults"), c"registerDefaults:", defaults)
+        set(preferences, c"registerDefaults:", defaults)
         let _ = send(application, c"setActivationPolicy:", 0)
         dock_icon(application)
         let win = Native.window(get(Native.cls(c"NSWindow"), c"alloc"), Native.sel(c"initWithContentRect:styleMask:backing:defer:"), Rect { x: 0.0, y: 0.0, w: 960.0, h: 660.0 }, 15, 2, 0)
-        let _ = send(win, c"setTitle:", ns("Aero Bliss"))
+        let _ = send(win, c"setTitle:", ns("AeroBliss"))
         Native.set_size(win, Native.sel(c"setContentMinSize:"), Size { w: 408.0, h: 300.0 })
         set(win, c"setReleasedWhenClosed:", 0)
         put("win", win)
@@ -118,7 +151,6 @@ pub fn main() {
         setup_controls(win, content, target)
         install_delegate()
         let _ = get(win, c"center")
-        let _ = send(win, c"makeKeyAndOrderFront:", 0)
         let args = std.os.args()
         if args.len() > 0 && args[0].starts_with("/") { open_file(args[0]) }
         let _ = get(application, c"run")

@@ -1,0 +1,103 @@
+namespace viewer
+
+// Finder stores independent preferences for each view. Treat both the folder
+// records and the user's preferences as optional, untrusted property lists.
+priv struct FolderOrder {
+    field: str
+    ascending: bool
+}
+
+priv fn by_name() -> FolderOrder { FolderOrder { field: "name", ascending: true } }
+
+priv fn pref_dict(value: u64) -> u64 needs { Native } {
+    if send(value, c"isKindOfClass:", Native.cls(c"NSDictionary")) != 0 { value } else { 0 }
+}
+
+priv fn pref_string(dict: u64, key: str) -> str needs { Native } {
+    let value = lookup(pref_dict(dict), key)
+    if send(value, c"isKindOfClass:", Native.cls(c"NSString")) != 0 { text_of(value) } else { "" }
+}
+
+priv fn list_column(profile: u64, field: str) -> u64 needs { Native } {
+    let columns = lookup(profile, "columns")
+    if pref_dict(columns) != 0 { return pref_dict(lookup(columns, field)) }
+    if send(columns, c"isKindOfClass:", Native.cls(c"NSArray")) == 0 { return 0 }
+    for i in 0..std.num.min(128u64, get(columns, c"count")) {
+        let entry = send(columns, c"objectAtIndex:", i)
+        if pref_string(entry, "identifier") == field { return entry }
+    }
+    0
+}
+
+priv fn profile_order(profile: u64, list: bool, fallback: FolderOrder) -> FolderOrder needs { Native } {
+    let field = pref_string(profile, if list { "sortColumn" } else { "arrangeBy" })
+    let ascending = field == "name" || field == "kind"
+    if !ascending && field != "size" && field != "dateModified" && field != "dateCreated" && field != "dateAdded" {
+        if field == "none" || field == "grid" { return by_name() }
+        return fallback.clone()
+    }
+    if list {
+        let direction = lookup(list_column(profile, field), "ascending")
+        if send(direction, c"isKindOfClass:", Native.cls(c"NSNumber")) == 0 { return fallback.clone() }
+        ascending = get(direction, c"boolValue") != 0
+    }
+    FolderOrder { field, ascending }
+}
+
+priv fn list_profile(dict: u64, saved: bool) -> u64 needs { Native } {
+    let keys: Vec<str> = if saved { ["lsvC", "lsvP", "lsvp"] } else { ["ExtendedListViewSettingsV2", "ListViewSettings"] }
+    for key in keys {
+        let profile = pref_dict(lookup(dict, key))
+        if profile != 0 { return profile }
+    }
+    0
+}
+
+priv fn preferred_order(records: u64, finder: u64) -> FolderOrder needs { Native } {
+    let saved = pref_dict(records)
+    let group = pref_string(saved, "GRP0")
+    if !group.is_empty() && group != "None" { return by_name() }
+    let defaults = pref_dict(lookup(pref_dict(finder), "StandardViewSettings"))
+    let icons = pref_dict(lookup(saved, "icvp"))
+    let list = list_profile(saved, true)
+    let view = pref_string(saved, "vstl")
+    if view.is_empty() {
+        // A single saved profile is a stronger hint than the global view.
+        if icons != 0 && list == 0 { view = "icnv" }
+        else if list != 0 && icons == 0 { view = "Nlsv" }
+        else { view = pref_string(finder, "FXPreferredViewStyle") }
+    }
+    match view {
+        "icnv" => profile_order(icons, false, profile_order(lookup(defaults, "IconViewSettings"), false, by_name()))
+        "Nlsv" | "lsvw" => profile_order(list, true, profile_order(list_profile(defaults, false), true, by_name()))
+        "glyv" => profile_order(lookup(defaults, "GalleryViewSettings"), false, by_name())
+        _ => by_name()
+    }
+}
+
+priv fn resource_key(field: str) -> u64 needs { Native } {
+    match field {
+        "kind" => ns("NSURLLocalizedTypeDescriptionKey")
+        "dateModified" => ns("NSURLContentModificationDateKey")
+        "dateCreated" => ns("NSURLCreationDateKey")
+        "dateAdded" => ns("NSURLAddedToDirectoryDateKey")
+        "size" => ns("NSURLFileSizeKey")
+        _ => 0
+    }
+}
+
+@derive(Copy)
+priv struct MediaEntry { name: u64, value: u64 }
+
+priv fn compare_entries(a: MediaEntry, b: MediaEntry, selector: u64, ascending: bool, natural: u64) -> Ordering needs { Native } {
+    // Missing keys sort last even when descending. Never mix different dates.
+    if a.value == 0 && b.value != 0 { return .Greater }
+    if a.value != 0 && b.value == 0 { return .Less }
+    if a.value != 0 {
+        let primary = Native.one(a.value, selector, b.value)
+        if primary != 0 { return if (primary == 1) == ascending { .Greater } else { .Less } }
+    }
+    let names = Native.one(a.name, natural, b.name)
+    if names == 0 { names = Native.two(a.name, Native.sel(c"compare:options:"), b.name, 2) }
+    if names == 0 { .Equal } else if names == 1 { .Greater } else { .Less }
+}

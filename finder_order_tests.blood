@@ -1,0 +1,120 @@
+namespace viewer
+
+test "a folder override wins over both local dot records and Finder preferences" {
+    provide { Native, std.sys.Host } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let dir = temp.join("x")?
+        std.sys.Fs.make_dir_all(dir)?
+        let file = finder_fixture()
+        file.copy_from_str(150, "icvp", 0, 4)
+        file.copy_from_str(274, "test", 0, 4)
+        file.copy_from_str(538, "icnv", 0, 4)
+        let xml = "<plist version=\"1.0\"><dict><key>arrangeBy</key><string>size</string></dict></plist>"
+        file.put_u32_be(158, xml.len().to_u32())
+        file.copy_from_str(162, xml, 0, xml.len())
+        std.sys.Fs.write(temp.join("x/.DS_Store")?, file)?
+        assert preferred_order(finder_records(ns(dir)), 0).field == "size"
+        for at in [149u64, 273, 529] { file[at] = 120 }
+        let override = xml.replace("size", "name")
+        file.copy_from_str(162, override, 0, override.len())
+        std.sys.Fs.write(temp.join(".DS_Store")?, file)?
+        std.sys.write_text(temp.join("x/a.png")?, "a")?
+        std.sys.write_text(temp.join("x/b.jpg")?, "long")?
+        let files = folder_files(temp.join("x/b.jpg")?)
+        assert text_of(get(files, c"firstObject")).ends_with("/a.png")
+    }
+}
+
+test "folder view overrides and per-view Finder defaults" {
+    provide { Native } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let dict = Native.cls(c"NSMutableDictionary")
+        let finder = get(dict, c"dictionary")
+        let defaults = get(dict, c"dictionary")
+        let icons = get(dict, c"dictionary")
+        let saved = get(dict, c"dictionary")
+        let local = get(dict, c"dictionary")
+        assert preferred_order(0, 0).field == "name"
+        store(finder, "FXPreferredViewStyle", ns("icnv"))
+        store(finder, "StandardViewSettings", defaults)
+        store(defaults, "IconViewSettings", icons)
+        store(icons, "arrangeBy", ns("kind"))
+        assert preferred_order(saved, finder).field == "kind"
+        store(saved, "icvp", local)
+        assert preferred_order(saved, finder).field == "kind"
+        for field in ["dateAdded", "dateCreated", "dateModified", "size"] {
+            store(local, "arrangeBy", ns(field))
+            let order = preferred_order(saved, finder)
+            assert order.field == field && !order.ascending
+        }
+        store(local, "arrangeBy", ns("grid"))
+        assert preferred_order(saved, finder).field == "name"
+        store(local, "arrangeBy", ns("kind"))
+        let list = get(dict, c"dictionary")
+        let column = get(dict, c"dictionary")
+        store(column, "identifier", ns("dateModified"))
+        store(column, "ascending", boxed(1))
+        store(list, "sortColumn", ns("dateModified"))
+        store(list, "columns", send(Native.cls(c"NSArray"), c"arrayWithObject:", column))
+        store(saved, "lsvC", list)
+        store(saved, "vstl", ns("Nlsv"))
+        let order = preferred_order(saved, finder)
+        assert order.field == "dateModified" && order.ascending
+        let legacy = get(dict, c"dictionary")
+        store(legacy, "dateModified", column)
+        store(column, "ascending", boxed(0))
+        store(list, "columns", legacy)
+        assert !preferred_order(saved, finder).ascending
+        store(column, "ascending", ns("bad"))
+        assert preferred_order(saved, finder).field == "name"
+        let fallback = get(dict, c"dictionary")
+        let size = get(dict, c"dictionary")
+        store(size, "ascending", boxed(0))
+        store(legacy, "size", size)
+        store(fallback, "sortColumn", ns("size"))
+        store(fallback, "columns", legacy)
+        store(defaults, "ListViewSettings", fallback)
+        assert preferred_order(saved, finder).field == "size"
+        store(saved, "vstl", ns("icnv"))
+        assert preferred_order(saved, finder).field == "kind"
+        store(saved, "GRP0", ns("Date Added"))
+        assert preferred_order(saved, finder).field == "name"
+    }
+}
+
+test "folder sort uses file size, direction, localized kind and numeric ties" {
+    provide { Native, std.sys.Host } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        std.sys.write_text(temp.join("z2.jpg")?, "long")?
+        std.sys.write_text(temp.join("z10.jpg")?, "long")?
+        std.sys.write_text(temp.join("a.png")?, "a")?
+        std.sys.write_text(temp.join("b.jpg")?, "bb")?
+        let dir = get(ns(temp.join("a.png")?), c"stringByDeletingLastPathComponent")
+        let big = ordered_files(dir, FolderOrder { field: "size", ascending: false })
+        assert get(big, c"count") == 4
+        assert text_of(get(big, c"firstObject")).ends_with("z2.jpg")
+        assert text_of(get(big, c"lastObject")).ends_with("a.png")
+        let small = ordered_files(dir, FolderOrder { field: "size", ascending: true })
+        assert text_of(get(small, c"firstObject")).ends_with("a.png")
+        let reverse = ordered_files(dir, FolderOrder { field: "name", ascending: false })
+        assert text_of(get(reverse, c"firstObject")).ends_with("z10.jpg")
+        let kinds = ordered_files(dir, FolderOrder { field: "kind", ascending: true })
+        let reverse_kinds = ordered_files(dir, FolderOrder { field: "kind", ascending: false })
+        // Kind descriptions vary with the locale; the groups must swap.
+        assert get(kinds, c"count") == 4 && get(reverse_kinds, c"count") == 4
+        assert text_of(get(kinds, c"firstObject")) != text_of(get(reverse_kinds, c"firstObject"))
+        for files in [kinds, reverse_kinds] {
+            let i = send(files, c"indexOfObject:", ns(temp.join("b.jpg")?))
+            assert i <= 1
+            assert text_of(send(files, c"objectAtIndex:", i + 1)).ends_with("z2.jpg")
+            assert text_of(send(files, c"objectAtIndex:", i + 2)).ends_with("z10.jpg")
+        }
+    }
+}

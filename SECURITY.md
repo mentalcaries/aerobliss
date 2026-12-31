@@ -1,0 +1,11 @@
+# AeroBliss security and privacy
+
+The viewer reads the selected file and lists its folder to enable navigation. To follow Finder’s saved order, it reads Finder view preferences and may read `.DS_Store` in that folder and its parent. It never writes Finder settings. It prepares nearby previews in memory. Rotation writes to the original file, and Trash moves it to the macOS Trash. Use copies when testing the beta.
+
+Viewing preferences are stored locally by macOS under `com.mentalcaries.aerobliss`. The beta sends no analytics, uploads no media and makes no automatic update requests. Opening a web link uses your browser. macOS or your storage provider may download files you open from cloud storage.
+
+The beta uses an ad-hoc signature. It has no Apple-verified publisher identity or notarization. See [installation and verification](docs/installation.md).
+
+## Reporting a problem
+
+Use [GitHub security advisories](https://github.com/mentalcaries/aerobliss/security/advisories) to submit a private report if **Report a vulnerability** is available. Otherwise, open an issue asking the maintainer for a private contact channel without including sensitive details. Never post personal photos, private paths or exploit details publicly.

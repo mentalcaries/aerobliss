@@ -1,9 +1,13 @@
 BLOOD ?= $(HOME)/.blood/bin/blood
-APP_NAME := Aero Bliss
+APP_NAME := AeroBliss
+VERSION := $(shell plutil -extract AeroBlissVersion raw Info.plist)
+DMG := $(APP_NAME)-$(VERSION).dmg
+# Blood rejects symlinks anywhere in the package, including a Python venv.
+DMG_TOOLS := $(HOME)/Library/Caches/AeroBliss/dmg-tools
 APP := build/$(APP_NAME).app
 EXECUTABLE := $(APP)/Contents/MacOS/$(APP_NAME)
 
-.PHONY: all app sample sign-developer-id clean
+.PHONY: all app release sample sign-developer-id clean
 
 all: app
 
@@ -11,9 +15,26 @@ app:
 	mkdir -p "$(APP)/Contents/MacOS"
 	mkdir -p "$(APP)/Contents/Resources"
 	cp art/Viewer.icns "$(APP)/Contents/Resources/Viewer.icns"
+	cp art/castara.jpeg art/pigeon-point.jpeg art/*-welcome.jpg "$(APP)/Contents/Resources/"
+	cp LICENSE "$(APP)/Contents/Resources/LICENSE"
 	cp Info.plist "$(APP)/Contents/Info.plist"
 	$(BLOOD) build -o "$(EXECUTABLE)"
 	codesign --force --deep --sign - "$(APP)"
+
+# Write Finder metadata offline, without scripting Finder or changing its settings.
+$(DMG_TOOLS)/.installed: packaging/requirements.txt
+	python3 -m venv "$(DMG_TOOLS)"
+	"$(DMG_TOOLS)/bin/python" -m pip install -r $<
+	touch "$@"
+
+release: app $(DMG_TOOLS)/.installed
+	test -n "$(VERSION)"
+	codesign --verify --deep --strict "$(APP)"
+	mkdir -p dist
+	"$(DMG_TOOLS)/bin/dmgbuild" -s packaging/dmg.py -D app="$(APP)" "$(APP_NAME)" "dist/$(DMG)"
+	hdiutil verify "dist/$(DMG)"
+	sh packaging/verify.sh "dist/$(DMG)" "$(APP_NAME)"
+	cd dist && shasum -a 256 "$(DMG)" > SHA256SUMS.txt
 
 # Optional local playback fixture. FFmpeg is not needed by the app.
 sample:

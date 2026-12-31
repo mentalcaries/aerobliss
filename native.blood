@@ -4,6 +4,13 @@ namespace viewer
 pub struct Rect { x: f64, y: f64, w: f64, h: f64 }
 
 pub extern service Native {
+    fn finder_open(path: std.ffi.CStr, flags: i32) -> i32 = "open"
+    fn finder_open_at(dir: i32, name: std.ffi.CStr, flags: i32) -> i32 = "openat"
+    fn finder_stat(fd: i32, @ptr mut words: [u64]) -> i32 = "fstat"
+    fn finder_read_fd(fd: i32, @ptr mut bytes: [u8], length: u64) -> i64 = "read"
+    fn finder_close(fd: i32) -> i32 = "close"
+    fn finder_data(cls: u64, sel: u64, @ptr bytes: [u8], length: u64) -> u64 = "objc_msgSend"
+    fn opacity(o: u64, s: u64, value: f32) = "objc_msgSend"
     fn sine(angle: f64) -> f64 = "sin"
     fn cosine(angle: f64) -> f64 = "cos"
     fn transform_value(o: u64, s: u64, move transform: TurnTransform) -> u64 = "objc_msgSend"
@@ -40,6 +47,7 @@ pub extern service Native {
     fn one(o: u64, s: u64, a: u64) -> u64 = "objc_msgSend"
     fn two(o: u64, s: u64, a: u64, b: u64) -> u64 = "objc_msgSend"
     fn three(o: u64, s: u64, a: u64, b: u64, c: u64) -> u64 = "objc_msgSend"
+    fn four(o: u64, s: u64, a: u64, b: u64, c: u64, d: u64) -> u64 = "objc_msgSend"
     fn frame(o: u64, s: u64, move r: Rect) -> u64 = "objc_msgSend"
     fn window(o: u64, s: u64, move r: Rect, style: u64, backing: u64, delay: u64) -> u64 = "objc_msgSend"
     fn string(o: u64, s: u64, c: std.ffi.CStr) -> u64 = "objc_msgSend"
