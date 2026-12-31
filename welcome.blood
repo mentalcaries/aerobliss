@@ -240,7 +240,7 @@ priv fn change_landscape() needs { Native } {
 
 priv fn show_landing() needs { Native } {
     if ref_for("landing") != 0 { return }
-    for key in ["scroll", "spare", "photoStrip", "transport"] { set(ref_for(key), c"setHidden:", 1) }
+    for key in ["scroll", "spare", "photoStrip", "transport", "caption"] { set(ref_for(key), c"setHidden:", 1) }
     let content = get(ref_for("win"), c"contentView")
     let view = landing_view(Native.bounds(content, Native.sel(c"bounds")))
     put("landing", view)

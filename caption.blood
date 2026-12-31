@@ -1,0 +1,68 @@
+namespace viewer
+
+const TITLE_HEIGHT: f64 = 24.0
+
+priv fn setup_caption(content: u64) needs { Native } {
+    let bar = make_view(c"NSView", Rect { x: 0.0, y: 0.0, w: 200.0, h: TITLE_HEIGHT })
+    let glass = make_view(c"NSVisualEffectView", Native.bounds(bar, Native.sel(c"bounds")))
+    set(glass, c"setAppearance:", send(Native.cls(c"NSAppearance"), c"appearanceNamed:", ns("NSAppearanceNameDarkAqua")))
+    set(glass, c"setMaterial:", 10)
+    set(glass, c"setBlendingMode:", 1)
+    set(glass, c"setState:", 1)
+    Native.real(glass, Native.sel(c"setAlphaValue:"), 0.65)
+    set(glass, c"setAutoresizingMask:", 2)
+    set(bar, c"addSubview:", glass)
+    let label = send(Native.cls(c"NSTextField"), c"labelWithString:", ns(""))
+    set(label, c"setUsesSingleLineMode:", 1)
+    set(label, c"setLineBreakMode:", 5)
+    set(label, c"setAlignment:", 1)
+    set(label, c"setFont:", Native.symbol_config(Native.cls(c"NSFont"), Native.sel(c"systemFontOfSize:weight:"), 12.0, 0.23))
+    set(label, c"setTextColor:", get(Native.cls(c"NSColor"), c"whiteColor"))
+    set(bar, c"addSubview:", label)
+    set(bar, c"setHidden:", 1)
+    set(content, c"addSubview:", bar)
+    put("captionName", label)
+    put("caption", bar)
+}
+
+// AppKit lays out its own buttons again after resizing or changing the title.
+// Keep the system's spacing and hit targets, adjusting only their vertical centre.
+@c_fn("pv_align_lights")
+pub fn align_lights(_target: u64, _cmd: u64, note: u64) needs { Native } {
+    let win = get(note, c"object")
+    if win != ref_for("win") || classic_view() || ref_for("path") == 0 || (get(win, c"styleMask") & 16384) != 0 { return }
+    let height = Native.bounds(get(win, c"contentView"), Native.sel(c"bounds")).h
+    for i in 0..3 {
+        let light = send(win, c"standardWindowButton:", i)
+        let parent = get(light, c"superview")
+        if parent == 0 { continue }
+        let frame = Native.bounds(light, Native.sel(c"frame"))
+        let rect = Native.convert_rect(parent, Native.sel(c"convertRect:toView:"), frame, 0)
+        let delta = height - TITLE_HEIGHT / 2.0 - rect.y - rect.h / 2.0
+        if delta.abs() >= 0.5 && delta.abs() < 10.0 {
+            let y = if get(parent, c"isFlipped") != 0 { frame.y - delta } else { frame.y + delta }
+            Native.set_size(light, Native.sel(c"setFrameOrigin:"), Size { w: frame.x, h: y })
+        }
+    }
+}
+
+priv fn layout_caption() needs { Native } {
+    let bar = ref_for("caption")
+    if classic_view() || bar == 0 || ref_for("path") == 0 { return }
+    let area = Native.bounds(get(bar, c"superview"), Native.sel(c"bounds"))
+    let _ = Native.frame(bar, Native.sel(c"setFrame:"), Rect { x: 0.0, y: area.h - TITLE_HEIGHT, w: area.w, h: TITLE_HEIGHT })
+    // Equal margins keep the name centered and clear of the window buttons.
+    let _ = Native.frame(ref_for("captionName"), Native.sel(c"setFrame:"), Rect { x: 92.0, y: 4.0, w: std.num.max(1.0, area.w - 184.0), h: 16.0 })
+}
+
+priv fn caption_detail(value: str) needs { Native } {
+    // AppKit retains the subtitle for Classic when switching appearances.
+    set(ref_for("win"), c"setSubtitle:", ns(value))
+    layout_caption()
+}
+
+priv fn caption_error(message: str) needs { Native } {
+    caption_detail(message)
+    set(ref_for("captionName"), c"setStringValue:", ns(message))
+    show_controls()
+}

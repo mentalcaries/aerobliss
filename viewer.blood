@@ -6,58 +6,6 @@ priv fn disabled(key: str) -> bool needs { Native } {
 
 priv fn flag(b: bool) -> u64 { if b { 1 } else { 0 } }
 
-priv fn settings() needs { Native } {
-    let alert = get(get(Native.cls(c"NSAlert"), c"new"), c"autorelease")
-    set(alert, c"setMessageText:", ns("AeroBliss Settings"))
-    let panel = make_view(c"NSView", Rect { x: 0.0, y: 0.0, w: 304.0, h: 338.0 })
-    let scaling = make_view(c"NSPopUpButton", Rect { x: 0.0, y: 304.0, w: 304.0, h: 30.0 })
-    for title in ["Original — shrink to fit only", "Smart Fit — enlarge up to 2×", "Fill Window — fit without cropping"] {
-        set(scaling, c"addItemWithTitle:", ns(title))
-    }
-    set(scaling, c"setAccessibilityLabel:", ns("Photo scaling"))
-    set(scaling, c"selectItemAtIndex:", scaling_mode())
-    set(panel, c"addSubview:", scaling)
-    let title = send(Native.cls(c"NSTextField"), c"labelWithString:", ns("After rotating a zoomed photo"))
-    let _ = Native.frame(title, Native.sel(c"setFrame:"), Rect { x: 1.0, y: 276.0, w: 300.0, h: 20.0 })
-    set(panel, c"addSubview:", title)
-    let rotation = make_view(c"NSPopUpButton", Rect { x: 0.0, y: 244.0, w: 304.0, h: 30.0 })
-    set(rotation, c"setAccessibilityLabel:", ns("After rotating a zoomed photo"))
-    set(rotation, c"addItemWithTitle:", ns("Restore previous zoom"))
-    set(rotation, c"addItemWithTitle:", ns("Fit after rotation"))
-    set(rotation, c"selectItemAtIndex:", flag(disabled("FitAfterRotation")))
-    set(panel, c"addSubview:", rotation)
-    let keys = ["NoFade", "NoWrap", "NoVideo", "FastSlides", "NoTurn", "NoAutoUpdates"]
-    let labels = ["Crossfade photos and videos", "Loop through folder", "Include videos when browsing", "Faster slideshow (2 seconds)", "Animate photo rotation", "Automatically check for updates"]
-    let boxes: Vec<u64> = []
-    for i in 0..keys.len() {
-        let box = Native.three(Native.cls(c"NSButton"), Native.sel(c"checkboxWithTitle:target:action:"), ns(labels[i]), 0, 0)
-        let _ = Native.frame(box, Native.sel(c"setFrame:"), Rect { x: 0.0, y: 209.0 - i.to_f64() * 27.0, w: 290.0, h: 24.0 })
-        set(box, c"setState:", flag(disabled(keys[i]) == (i == 3)))
-        set(panel, c"addSubview:", box)
-        boxes.push(box)
-    }
-    let note = format_label(panel, "Checks GitHub at launch, at most once a day.", 20.0, 52.0, 284.0, false)
-    set(note, c"setFont:", Native.double_box(Native.cls(c"NSFont"), Native.sel(c"systemFontOfSize:"), 12.0))
-    set(note, c"setTextColor:", get(Native.cls(c"NSColor"), c"secondaryLabelColor"))
-    let choose = Native.three(Native.cls(c"NSButton"), Native.sel(c"buttonWithTitle:target:action:"), ns("Set AeroBliss as Default…"), ref_for("target"), Native.sel(c"viewerAction:"))
-    set(choose, c"setTag:", 23)
-    let _ = Native.frame(choose, Native.sel(c"setFrame:"), Rect { x: 0.0, y: 2.0, w: 250.0, h: 32.0 })
-    set(panel, c"addSubview:", choose)
-    set(alert, c"setAccessoryView:", panel)
-    set(alert, c"addButtonWithTitle:", ns("Done"))
-    set(alert, c"addButtonWithTitle:", ns("Cancel"))
-    if get(alert, c"runModal") == 1000 {
-        let defaults = get(Native.cls(c"NSUserDefaults"), c"standardUserDefaults")
-        let changed = scaling_mode() != get(scaling, c"indexOfSelectedItem")
-        let _ = Native.two(defaults, Native.sel(c"setInteger:forKey:"), get(scaling, c"indexOfSelectedItem"), ns("PhotoScaling"))
-        let _ = Native.two(defaults, Native.sel(c"setBool:forKey:"), get(rotation, c"indexOfSelectedItem"), ns("FitAfterRotation"))
-        for i in 0..keys.len() {
-            let _ = Native.two(defaults, Native.sel(c"setBool:forKey:"), flag((get(boxes[i], c"state") == 1) == (i == 3)), ns(keys[i]))
-        }
-        if changed { zoom(5) }
-    }
-}
-
 priv fn release_spare() needs { Native } {
     let retired = ref_for("retiringVideo")
     if retired != 0 {
@@ -127,7 +75,7 @@ priv fn display(request: u64) needs { Native } {
     if turning && image != 0 { animate_turn(image, turn) }
     if image == 0 {
         let raw = !raw_type(text_of(lookup(request, "path"))).is_empty()
-        set(ref_for("win"), c"setSubtitle:", ns(if raw { "Cannot open RAW file on this Mac" } else { "Cannot open file" }))
+        caption_error(if raw { "Cannot open RAW file on this Mac" } else { "Cannot open file" })
     }
 }
 
@@ -163,7 +111,7 @@ priv fn neighbors() needs { Native } {
     let raw = !raw_type(text_of(ref_for("path"))).is_empty()
     if raw && ref_for("pending") == 0 && ref_for("displayed") == 0 { return }
     let suffix = if raw { " · RAW (read-only)" } else { "" }
-    set(ref_for("win"), c"setSubtitle:", ns("${i + 1} / $count$suffix"))
+    caption_detail("${i + 1} / $count$suffix")
     let _ = get(ref_for("prefetch"), c"cancelAllOperations")
     if count < 2 { return }
     for idx in [(i + 1) % count, (i + count - 1) % count] {
@@ -224,6 +172,7 @@ priv fn show(path: u64) needs { Native, Video } {
     put("pending", 0)
     put("displayed", 0)
     put("path", path)
+    if ref_for("timer") == 0 { show_controls() }
     external_controls(path)
     let external = external_file(path)
     put("editorSnapshot", if external { trash_snapshot(path) } else { 0 })
@@ -234,6 +183,9 @@ priv fn show(path: u64) needs { Native, Video } {
     }
     put("videoSnapshot", if movie { trash_snapshot(path) } else { 0 })
     set(win, c"setTitle:", get(path, c"lastPathComponent"))
+    set(ref_for("captionName"), c"setStringValue:", get(path, c"lastPathComponent"))
+    if !classic_view() && ref_for("controlsIdle") == 0 { set(ref_for("caption"), c"setHidden:", 0) }
+    caption_detail("")
     if movie {
         slide(true)
         prepare_video(path)
@@ -258,7 +210,6 @@ priv fn start(path: u64, snapshot: u64) needs { Native, Video } {
     put("files", snapshot)
     let _ = get(ref_for("scan"), c"cancelAllOperations")
     let _ = get(ref_for("cache"), c"removeAllObjects")
-    set(ref_for("win"), c"setSubtitle:", ns(""))
     show(path)
     if snapshot == 0 { schedule("scan", path) }
     set(ref_for("win"), c"makeKeyAndOrderFront:", 0)
@@ -278,6 +229,9 @@ priv fn slide(stop: bool) needs { Native } {
 }
 
 pub fn empty_view() needs { Native } {
+    controls_opacity(false)
+    let _ = get(ref_for("controlsTimer"), c"invalidate")
+    put("controlsTimer", 0)
     reset_zoom_ui()
     cancel_turn()
     stop_fade()
@@ -333,6 +287,8 @@ priv fn advance(tag: u64, auto: bool) needs { Native, Video } {
 pub fn action(_target: u64, _cmd: u64, sender: u64) needs { Native, Video, Rotation, Trash, ZoomRuntime, DefaultsRuntime } {
     if sender == 0 { start(ref_for("incoming"), 0); return }
     if sender == ref_for("updateTimer") { update_tick(); return }
+    if sender == ref_for("controlsTimer") { controls_timeout(); return }
+    if sender == ref_for("hideTimer") { finish_controls_hide(); return }
     if sender == ref_for("cleanupTimer") {
         put("cleanupTimer", 0)
         cleanup_installer(ref_for("cleanupReceipt"), true)
@@ -347,6 +303,10 @@ pub fn action(_target: u64, _cmd: u64, sender: u64) needs { Native, Video, Rotat
     if sender == ref_for("fadeTimer") { release_spare(); return }
     if sender == ref_for("timer") { advance(2, true); return }
     let tag = get(sender, c"tag")
+    // Viewer shortcuts must never edit a file behind the Settings window.
+    if ref_for("settingsWindow") != 0 && get(app(), c"keyWindow") == ref_for("settingsWindow") &&
+        send(sender, c"isKindOfClass:", Native.cls(c"NSMenuItem")) != 0 &&
+        tag != 11 && tag != 12 && tag != 16 && tag != 17 && tag != 30 && tag != 34 { return }
     if interrupt_edit(tag) { return }
     let win = ref_for("win")
     match tag {
@@ -372,11 +332,18 @@ pub fn action(_target: u64, _cmd: u64, sender: u64) needs { Native, Video, Rotat
         30 => show_about()
         34 => start_update_check(true)
         35 | 36 => open_external(tag == 36)
+        37 | 38 => {
+            if classic_view() != (tag == 37) { apply_appearance(tag == 37) }
+            if ref_for("settingsWindow") != 0 { save_setting("ClassicAppearance", classic_view()) }
+            sync_appearance_options()
+        }
+        41 | 42 | 43 => settings_page(text_of(get(sender, c"itemIdentifier")))
+        44 | 45 | 46 => change_setting(sender, tag)
         32 | 33 => {
             finish_welcome()
-            if tag == 32 { default_settings() }
+            if tag == 32 { settings_page("Defaults") }
         }
-        23 => default_settings()
+        23 => settings_page("Defaults")
         22 => {
             slide(true)
             video_stop(ref_for("video"))
@@ -387,7 +354,7 @@ pub fn action(_target: u64, _cmd: u64, sender: u64) needs { Native, Video, Rotat
             let panel = get(Native.cls(c"NSOpenPanel"), c"openPanel")
             if get(panel, c"runModal") == 1 { start(get(get(panel, c"URL"), c"path"), 0) }
         }
-        12 => { slide(true); settings() }
+        12 => settings_page("")
         13 => {
             // A frozen video can still be on screen while the next photo loads.
             // Its playback button must not start an unrelated slideshow.

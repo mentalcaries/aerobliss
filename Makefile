@@ -16,6 +16,7 @@ app:
 	mkdir -p "$(APP)/Contents/Resources"
 	cp art/Viewer.icns "$(APP)/Contents/Resources/Viewer.icns"
 	cp art/castara.jpeg art/pigeon-point.jpeg art/paramin-*-view.jpeg art/*-welcome.jpg "$(APP)/Contents/Resources/"
+	cp art/classic-preview.jpg art/modern-preview.jpg "$(APP)/Contents/Resources/"
 	cp LICENSE "$(APP)/Contents/Resources/LICENSE"
 	cp Info.plist "$(APP)/Contents/Info.plist"
 	$(BLOOD) build -o "$(EXECUTABLE)"

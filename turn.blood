@@ -229,7 +229,7 @@ priv fn animate_turn(image: u64, turn: TurnView) needs { Native } {
     set(animation, c"setFillMode:", ns("forwards"))
     let overlay = make_view(c"NSView", Native.bounds(scroll, Native.sel(c"frame")))
     set(overlay, c"setWantsLayer:", 1)
-    set(content, c"addSubview:", overlay)
+    let _ = Native.three(content, Native.sel(c"addSubview:positioned:relativeTo:"), overlay, 1, scroll)
     put("turnOverlay", overlay)
     set(get(overlay, c"layer"), c"setMasksToBounds:", 1)
     set(get(overlay, c"layer"), c"addSublayer:", layer)

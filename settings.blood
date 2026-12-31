@@ -1,0 +1,203 @@
+namespace viewer
+
+@c_fn("pv_settings_ids")
+pub fn settings_ids(_self: u64, _cmd: u64, _toolbar: u64) -> u64 needs { Native } {
+    let ids = get(Native.cls(c"NSMutableArray"), c"array")
+    for name in ["General", "Viewing", "Defaults"] { set(ids, c"addObject:", ns(name)) }
+    ids
+}
+
+@c_fn("pv_settings_item")
+pub fn settings_item(target: u64, _cmd: u64, _toolbar: u64, identifier: u64, _insert: bool) -> u64 needs { Native } {
+    let name = text_of(identifier)
+    let symbol = match name {
+        "General" => "gearshape"
+        "Viewing" => "photo"
+        "Defaults" => "doc.on.doc"
+        _ => { return 0 }
+    }
+    let item = get(send(get(Native.cls(c"NSToolbarItem"), c"alloc"), c"initWithItemIdentifier:", identifier), c"autorelease")
+    set(item, c"setLabel:", identifier)
+    set(item, c"setImage:", Native.two(Native.cls(c"NSImage"), Native.sel(c"imageWithSystemSymbolName:accessibilityDescription:"), ns(symbol), identifier))
+    set(item, c"setTag:", if name == "General" { 41 } else if name == "Viewing" { 42 } else { 43 })
+    set(item, c"setTarget:", target)
+    set(item, c"setAction:", Native.sel(c"viewerAction:"))
+    set(item, c"setAutovalidates:", 0)
+    put("${name}Item", item)
+    item
+}
+
+@c_fn("pv_settings_close")
+pub fn settings_close(_self: u64, _cmd: u64, window: u64) -> bool needs { Native } {
+    if ref_for("defaultsQueue") != 0 { return false }
+    // Closing the viewer still quits the app, even with Settings open.
+    if window == ref_for("win") { let _ = get(ref_for("settingsWindow"), c"close") }
+    true
+}
+
+priv fn save_setting(key: str, enabled: bool) needs { Native } {
+    let defaults = get(Native.cls(c"NSUserDefaults"), c"standardUserDefaults")
+    let _ = Native.two(defaults, Native.sel(c"setBool:forKey:"), flag(enabled), ns(key))
+}
+
+priv fn change_setting(sender: u64, tag: u64) needs { Native } {
+    if tag == 44 {
+        let defaults = get(Native.cls(c"NSUserDefaults"), c"standardUserDefaults")
+        let _ = Native.two(defaults, Native.sel(c"setInteger:forKey:"), get(sender, c"indexOfSelectedItem"), ns("PhotoScaling"))
+        if ref_for("displayed") != 0 { zoom(5) }
+    } else if tag == 45 {
+        save_setting("FitAfterRotation", get(sender, c"indexOfSelectedItem") == 1)
+    } else {
+        let key = text_of(get(sender, c"identifier"))
+        save_setting(key, (get(sender, c"state") == 1) == (key == "FastSlides"))
+        if key == "KeepControlsVisible" { show_controls() }
+        if key == "FastSlides" && ref_for("timer") != 0 { slide(true); slide(false) }
+    }
+}
+
+priv fn settings_check(panel: u64, key: str, title: str, y: f64) -> u64 needs { Native } {
+    let box = Native.three(Native.cls(c"NSButton"), Native.sel(c"checkboxWithTitle:target:action:"), ns(title), ref_for("target"), Native.sel(c"viewerAction:"))
+    set(box, c"setIdentifier:", ns(key))
+    set(box, c"setTag:", 46)
+    set(box, c"setState:", flag(disabled(key) == (key == "FastSlides")))
+    place(panel, box, Rect { x: 30.0, y, w: 374.0, h: 24.0 })
+    box
+}
+
+priv fn settings_rule(panel: u64, y: f64) needs { Native } {
+    let line = make_view(c"NSBox", Rect { x: 30.0, y, w: 372.0, h: 1.0 })
+    set(line, c"setBoxType:", 2)
+    set(panel, c"addSubview:", line)
+}
+
+priv fn general_panel(panel: u64) needs { Native } {
+    let hide = settings_check(panel, "KeepControlsVisible", "Automatically hide viewing controls", 94.0)
+    appearance_options(panel, hide)
+    settings_rule(panel, 78.0)
+    let _ = settings_check(panel, "NoAutoUpdates", "Automatically check for updates", 42.0)
+    let note = format_label(panel, "Checks GitHub at launch, at most once a day.", 50.0, 21.0, 352.0, false)
+    set(note, c"setFont:", Native.double_box(Native.cls(c"NSFont"), Native.sel(c"systemFontOfSize:"), 12.0))
+    set(note, c"setTextColor:", get(Native.cls(c"NSColor"), c"secondaryLabelColor"))
+}
+
+priv fn viewing_panel(panel: u64) needs { Native } {
+    for tag in [44u64, 45] {
+        let scaling = tag == 44
+        let y = if scaling { 266.0 } else { 201.0 }
+        let title = if scaling { "Photo scaling" } else { "After rotating a zoomed photo" }
+        let _ = format_label(panel, title, 30.0, y + 31.0, 370.0, true)
+        let popup = make_view(c"NSPopUpButton", Rect { x: 27.0, y, w: 378.0, h: 30.0 })
+        set(popup, c"setAccessibilityLabel:", ns(title))
+        if scaling {
+            for option in ["Original — shrink to fit only", "Smart Fit — enlarge up to 2×", "Fill Window — fit without cropping"] {
+                set(popup, c"addItemWithTitle:", ns(option))
+            }
+            set(popup, c"selectItemAtIndex:", scaling_mode())
+        } else {
+            set(popup, c"addItemWithTitle:", ns("Restore previous zoom"))
+            set(popup, c"addItemWithTitle:", ns("Fit after rotation"))
+            set(popup, c"selectItemAtIndex:", flag(disabled("FitAfterRotation")))
+        }
+        set(popup, c"setTag:", tag)
+        set(popup, c"setTarget:", ref_for("target"))
+        set(popup, c"setAction:", Native.sel(c"viewerAction:"))
+        set(panel, c"addSubview:", popup)
+    }
+    settings_rule(panel, 185.0)
+    let _ = settings_check(panel, "NoWrap", "Loop through folder", 146.0)
+    let _ = settings_check(panel, "NoVideo", "Include videos when browsing", 116.0)
+    let _ = settings_check(panel, "NoFade", "Crossfade photos and videos", 86.0)
+    let _ = settings_check(panel, "NoTurn", "Animate photo rotation", 56.0)
+    let _ = settings_check(panel, "FastSlides", "Faster slideshow (2 seconds)", 26.0)
+}
+
+priv fn make_settings_window() -> u64 needs { Native } {
+    let win = Native.window(get(Native.cls(c"NSWindow"), c"alloc"), Native.sel(c"initWithContentRect:styleMask:backing:defer:"), Rect { x: 0.0, y: 0.0, w: 432.0, h: 330.0 }, 7, 2, 0)
+    set(win, c"setReleasedWhenClosed:", 0)
+    set(win, c"setTitle:", ns("AeroBliss Settings"))
+    set(win, c"setOpaque:", 1)
+    set(win, c"setBackgroundColor:", get(Native.cls(c"NSColor"), c"windowBackgroundColor"))
+    set(win, c"setDelegate:", ref_for("target"))
+    set(win, c"setToolbarStyle:", 2)
+    let toolbar = send(get(Native.cls(c"NSToolbar"), c"alloc"), c"initWithIdentifier:", ns("AeroBlissPreferences"))
+    set(toolbar, c"setDelegate:", ref_for("target"))
+    set(toolbar, c"setDisplayMode:", 1)
+    set(win, c"setToolbar:", get(toolbar, c"autorelease"))
+    put("settingsWindow", get(win, c"autorelease"))
+    win
+}
+
+priv fn settings_page(request: str) needs { Native, DefaultsRuntime } {
+    let win = ref_for("settingsWindow")
+    if win == 0 { win = make_settings_window() }
+    let toolbar = get(win, c"toolbar")
+    let name = if request.is_empty() { text_of(get(toolbar, c"selectedItemIdentifier")) } else { request }
+    if name.is_empty() { name = "General" }
+    if ref_for("defaultsQueue") != 0 { name = "Defaults" }
+    let panel = ref_for("${name}Panel")
+    if panel == 0 {
+        let width = if name == "Defaults" { 700.0 } else { 432.0 }
+        let height = if name == "Defaults" { 540.0 } else if name == "Viewing" { 340.0 } else { 330.0 }
+        panel = make_view(c"NSView", Rect { x: 0.0, y: 0.0, w: width, h: height })
+        if name == "General" { general_panel(panel) }
+        else if name == "Viewing" { viewing_panel(panel) }
+        else if install_defaults() && text_of(get(viewer_url(), c"pathExtension")) == "app" { defaults_panel(panel) }
+        else { let _ = format_label(panel, "Open AeroBliss from its application bundle to change defaults.", 24.0, 486.0, 650.0, false) }
+        put("${name}Panel", panel)
+    } else if name == "Defaults" && ref_for("defaultsQueue") == 0 && ref_for("defaultsRows") != 0 {
+        refresh_defaults("")
+    }
+    if get(win, c"contentView") != panel {
+        let before = Native.bounds(win, Native.sel(c"frame"))
+        let size = Native.bounds(panel, Native.sel(c"frame"))
+        set(win, c"setContentView:", 0)
+        Native.set_size(win, Native.sel(c"setContentSize:"), Size { w: size.w, h: size.h })
+        set(win, c"setContentView:", panel)
+        let screen = get(win, c"screen")
+        if screen != 0 && get(win, c"isVisible") != 0 {
+            let visible = Native.bounds(screen, Native.sel(c"visibleFrame"))
+            let frame = Native.bounds(win, Native.sel(c"frame"))
+            let x = before.x + (before.w - frame.w) / 2.0
+            let y = before.y + before.h - frame.h
+            Native.set_size(win, Native.sel(c"setFrameOrigin:"), Size {
+                w: std.num.max(visible.x, std.num.min(x, visible.x + visible.w - frame.w))
+                h: std.num.max(visible.y, std.num.min(y, visible.y + visible.h - frame.h))
+            })
+        }
+        let _ = get(win, c"recalculateKeyViewLoop")
+    }
+    set(toolbar, c"setSelectedItemIdentifier:", ns(name))
+    if get(win, c"isVisible") == 0 { let _ = get(win, c"center") }
+    set(win, c"makeKeyAndOrderFront:", 0)
+}
+
+test "settings uses a single opaque nonmodal window with selectable native toolbar items" {
+    provide { Native, DefaultsRuntime } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let _ = app()
+        let target = controller()
+        put("target", target)
+        settings_page("General")
+        let window = ref_for("settingsWindow")
+        let toolbar = get(window, c"toolbar")
+        assert get(window, c"isOpaque") != 0 && get(app(), c"modalWindow") == 0
+        assert get(get(toolbar, c"items"), c"count") == 3
+        assert get(window, c"contentView") == ref_for("GeneralPanel")
+        for name in ["Viewing", "Defaults", "General"] {
+            let item = ref_for("${name}Item")
+            assert get(item, c"image") != 0
+            set(target, c"viewerAction:", item)
+            assert text_of(get(toolbar, c"selectedItemIdentifier")) == name
+            assert get(window, c"contentView") == ref_for("${name}Panel")
+        }
+        put("defaultsQueue", get(Native.cls(c"NSMutableArray"), c"array"))
+        assert !settings_close(target, 0, window)
+        put("defaultsQueue", 0)
+        set(window, c"performClose:", 0)
+        assert get(window, c"isVisible") == 0
+        settings_page("")
+        assert ref_for("settingsWindow") == window && get(window, c"isVisible") != 0
+        let _ = get(window, c"close")
+    }
+}

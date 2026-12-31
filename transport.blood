@@ -104,11 +104,11 @@ priv fn draw_toolbar(progress: f64) needs { Native } {
     let available = Native.bounds(get(strip, c"superview"), Native.sel(c"bounds")).w
     let w = 392.0 + progress * (std.num.clamp(available - 16.0, 392.0, 660.0) - 392.0)
     let shift = (w - Native.bounds(strip, Native.sel(c"bounds")).w) / 2.0
-    let _ = Native.frame(strip, Native.sel(c"setFrame:"), Rect { x: (available - w) / 2.0, y: 7.0, w, h: 40.0 })
+    let _ = Native.frame(strip, Native.sel(c"setFrame:"), Rect { x: (available - w) / 2.0, y: control_inset(), w, h: 40.0 })
     // Swap strips when both sets of side controls are transparent. Translate
     // the center group by the exact inverse of the strip's origin change.
     let alpha = if movie { progress * 2.0 - 1.0 } else { 1.0 - progress * 2.0 }
-    let controls = get(strip, c"subviews")
+    let controls = get(strip_content(strip), c"subviews")
     for i in 0..get(controls, c"count") {
         let control = send(controls, c"objectAtIndex:", i)
         let tag = get(control, c"tag")
@@ -122,6 +122,7 @@ priv fn draw_toolbar(progress: f64) needs { Native } {
     if movie { movie_controls(w) }
     set(photo, c"setHidden:", flag(movie || ref_for("path") == 0))
     set(video, c"setHidden:", flag(!movie || ref_for("path") == 0))
+    if ref_for("controlsIdle") != 0 && ref_for("hideTimer") == 0 { finish_controls_hide() }
 }
 
 @c_fn("pv_transport_resize")
@@ -203,8 +204,9 @@ pub fn setup_transport(content: u64, target: u64) needs { Native, Video } {
     assert Video.add_tick(cls, Native.sel(c"pvTransportChange:"), transport_change, c"v@:@")
     assert Video.add_tick(cls, Native.sel(c"pvTransportResize:"), transport_resize, c"v@:@")
     assert Video.add_tick(cls, Native.sel(c"pvToolbarTick:"), toolbar_tick, c"v@:@")
-    let strip = toolbar_strip(content, true)
-    put("transport", strip)
+    let capsule = toolbar_strip(content, true)
+    put("transport", capsule)
+    let strip = strip_content(capsule)
     put("videoButton", playback_buttons(strip, target, "Play video (Space)"))
     for key in ["seekDivider", "volumeDivider"] {
         let line = make_view(c"NSBox", Rect { x: 0.0, y: 11.0, w: 1.0, h: 18.0 })
@@ -254,7 +256,7 @@ test "toolbar keeps playback centered through resize and interrupted fades" {
         setup_controls(0, content, target)
         setup_transport(content, target)
         assert get(ref_for("transport"), c"isHidden") != 0
-        let view = video_view(0.0, 54.0, 408.0, 246.0)
+        let view = video_view(0.0, 0.0, 408.0, 300.0)
         let player = get(get(Native.cls(c"AVPlayer"), c"new"), c"autorelease")
         set(view, c"setPlayer:", player)
         put("video", view)
@@ -283,7 +285,8 @@ test "toolbar keeps playback centered through resize and interrupted fades" {
                         assert seek.w == 165.0 && volume.w == 120.0
                     }
                 }
-                let controls = get(strip, c"subviews")
+                assert frame.y == 20.0
+                let controls = get(strip_content(strip), c"subviews")
                 for i in 0..get(controls, c"count") {
                     let control = send(controls, c"objectAtIndex:", i)
                     let tag = get(control, c"tag")

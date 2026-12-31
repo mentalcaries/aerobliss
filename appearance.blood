@@ -1,0 +1,166 @@
+namespace viewer
+
+// Both appearances share the same window and media surfaces.
+priv fn classic_view() -> bool needs { Native } { ref_for("classicView") != 0 }
+
+priv fn control_inset() -> f64 needs { Native } {
+    if classic_view() { 7.0 } else { 20.0 }
+}
+
+priv fn media_frame(content: u64) -> Rect needs { Native } {
+    let bounds = Native.bounds(content, Native.sel(c"bounds"))
+    if !classic_view() { return bounds }
+    let win = get(content, c"window")
+    // AppKit knows how much space the native title bar uses, including
+    // transitions into and out of full screen.
+    let area = if win == 0 { bounds } else { Native.bounds(win, Native.sel(c"contentLayoutRect")) }
+    Rect { x: 0.0, y: 54.0, w: bounds.w, h: std.num.max(1.0, area.h - 54.0) }
+}
+
+priv fn layout_media(content: u64) needs { Native } {
+    let rect = media_frame(content)
+    for key in ["scroll", "spare", "playerA", "playerB", "videoSurface"] {
+        let view = ref_for(key)
+        if view != 0 { let _ = Native.frame(view, Native.sel(c"setFrame:"), rect) }
+    }
+}
+
+@c_fn("pv_viewer_layout")
+pub fn viewer_layout(_target: u64, _cmd: u64, note: u64) needs { Native } {
+    if classic_view() { layout_media(get(note, c"object")) }
+    else { layout_caption() }
+}
+
+priv fn apply_appearance(classic: bool) needs { Native } {
+    let win = ref_for("win")
+    let content = get(win, c"contentView")
+    let _ = get(ref_for("controlsTimer"), c"invalidate")
+    put("controlsTimer", 0)
+    controls_opacity(false)
+    put("classicView", if classic { boxed(1) } else { 0 })
+    set(win, c"setTitlebarAppearsTransparent:", flag(!classic))
+    set(win, c"setTitleVisibility:", flag(!classic))
+    set(win, c"setTitlebarSeparatorStyle:", flag(!classic))
+    let background = if classic { get(Native.cls(c"NSColor"), c"windowBackgroundColor") } else { viewer_background() }
+    for key in ["win", "scroll", "spare"] { set(ref_for(key), c"setBackgroundColor:", background) }
+    set(ref_for("caption"), c"setHidden:", flag(classic || ref_for("path") == 0))
+    if content != 0 {
+        let _ = get(content, c"layoutSubtreeIfNeeded")
+        layout_media(content)
+        layout_caption()
+    }
+    for key in ["photoStrip", "transport"] {
+        let strip = ref_for(key)
+        if strip == 0 { continue }
+        let r = Native.bounds(strip, Native.sel(c"frame"))
+        let _ = Native.frame(strip, Native.sel(c"setFrame:"), Rect { x: r.x, y: control_inset(), w: r.w, h: r.h })
+    }
+    show_controls()
+}
+
+priv fn sync_appearance_options() needs { Native } {
+    let hide = ref_for("hideOption")
+    if classic_view() && get(hide, c"isEnabled") != 0 {
+        put("modernHideChoice", boxed(get(hide, c"state")))
+        set(hide, c"setState:", 0)
+        set(hide, c"setEnabled:", 0)
+    } else if !classic_view() && get(hide, c"isEnabled") == 0 {
+        set(hide, c"setState:", get(ref_for("modernHideChoice"), c"unsignedLongLongValue"))
+        set(hide, c"setEnabled:", 1)
+    }
+    for key in ["Classic", "Modern"] {
+        let selected = (key == "Classic") == classic_view()
+        set(ref_for(key), c"setState:", flag(selected))
+        let layer = get(ref_for("${key}Preview"), c"layer")
+        let color = if selected { c"controlAccentColor" } else { c"separatorColor" }
+        set(layer, c"setBorderColor:", get(get(Native.cls(c"NSColor"), color), c"CGColor"))
+        Native.real(layer, Native.sel(c"setBorderWidth:"), if selected { 2.0 } else { 1.0 })
+    }
+}
+
+priv fn appearance_options(panel: u64, hide_option: u64) needs { Native } {
+    put("hideOption", hide_option)
+    let _ = format_label(panel, "Appearance", 30.0, 286.0, 300.0, true)
+    let target = ref_for("target")
+    let action = Native.sel(c"viewerAction:")
+    for key in ["Classic", "Modern"] {
+        let classic = key == "Classic"
+        let x = if classic { 32.0 } else { 224.0 }
+        let preview = make_view(c"NSButton", Rect { x, y: 158.0, w: 176.0, h: 117.0 })
+        let bundle = get(Native.cls(c"NSBundle"), c"mainBundle")
+        let name = if classic { "classic-preview" } else { "modern-preview" }
+        let file = Native.two(bundle, Native.sel(c"pathForResource:ofType:"), ns(name), ns("jpg"))
+        if file != 0 {
+            let image = send(get(Native.cls(c"NSImage"), c"alloc"), c"initWithContentsOfFile:", file)
+            set(preview, c"setImage:", get(image, c"autorelease"))
+        }
+        set(preview, c"setImagePosition:", 1)
+        set(preview, c"setImageScaling:", 1)
+        set(preview, c"setBordered:", 0)
+        // The adjacent radio buttons provide keyboard focus for these choices.
+        set(preview, c"setRefusesFirstResponder:", 1)
+        set(preview, c"setFocusRingType:", 1)
+        set(preview, c"setWantsLayer:", 1)
+        set(preview, c"setAccessibilityLabel:", ns("Use $key appearance"))
+        Native.real(get(preview, c"layer"), Native.sel(c"setCornerRadius:"), 8.0)
+        set(get(preview, c"layer"), c"setMasksToBounds:", 1)
+        let radio = Native.three(Native.cls(c"NSButton"), Native.sel(c"radioButtonWithTitle:target:action:"), ns(key), target, action)
+        let _ = Native.frame(radio, Native.sel(c"setFrame:"), Rect { x: x + 51.0, y: 131.0, w: 100.0, h: 22.0 })
+        for button in [preview, radio] {
+            set(button, c"setTag:", if classic { 37 } else { 38 })
+            set(button, c"setTarget:", target)
+            set(button, c"setAction:", action)
+            set(panel, c"addSubview:", button)
+        }
+        put(key, radio)
+        put("${key}Preview", preview)
+    }
+    sync_appearance_options()
+}
+
+test "appearance previews switch the live window and keep Modern auto-hide independent" {
+    provide { Native, ZoomRuntime } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let _ = app()
+        let win = Native.window(get(Native.cls(c"NSWindow"), c"alloc"), Native.sel(c"initWithContentRect:styleMask:backing:defer:"), Rect { x: 0.0, y: 0.0, w: 800.0, h: 600.0 }, 15 | 32768, 2, 0)
+        put("win", win)
+        let content = get(win, c"contentView")
+        let target = controller()
+        put("target", target)
+        canvas(content, target)
+        setup_controls(win, content, target)
+        put("path", ns("/example.jpg"))
+        apply_appearance(false)
+        caption_detail("2 / 2")
+        let note = Native.two(Native.cls(c"NSNotification"), Native.sel(c"notificationWithName:object:"), ns("NSWindowDidUpdateNotification"), win)
+        align_lights(target, 0, note)
+        for i in 0..3 {
+            let light = send(win, c"standardWindowButton:", i)
+            let rect = Native.convert_rect(light, Native.sel(c"convertRect:toView:"), Native.bounds(light, Native.sel(c"bounds")), content)
+            assert (rect.y + rect.h / 2.0 - 588.0).abs() < 0.5
+        }
+        let panel = make_view(c"NSView", Rect { x: 0.0, y: 0.0, w: 304.0, h: 518.0 })
+        let hide = Native.three(Native.cls(c"NSButton"), Native.sel(c"checkboxWithTitle:target:action:"), ns("Hide"), 0, 0)
+        set(hide, c"setState:", 1)
+        appearance_options(panel, hide)
+        let full = Native.bounds(content, Native.sel(c"bounds"))
+        set(target, c"viewerAction:", ref_for("ClassicPreview"))
+        assert classic_view() && get(win, c"titleVisibility") == 0
+        assert text_of(get(win, c"subtitle")) == "2 / 2"
+        assert get(ref_for("caption"), c"isHidden") != 0
+        assert ref_for("controlsTimer") == 0 && get(hide, c"isEnabled") == 0
+        assert get(hide, c"state") == 0
+        for key in ["scroll", "spare"] {
+            let frame = Native.bounds(ref_for(key), Native.sel(c"frame"))
+            assert frame.y == 54.0 && frame.h <= full.h - 54.0
+        }
+        assert Native.bounds(ref_for("photoStrip"), Native.sel(c"frame")).y == 7.0
+        set(target, c"viewerAction:", ref_for("Modern"))
+        assert !classic_view() && get(win, c"titleVisibility") == 1
+        assert get(hide, c"isEnabled") != 0 && get(hide, c"state") == 1
+        assert get(ref_for("caption"), c"isHidden") == 0
+        assert Native.bounds(ref_for("photoStrip"), Native.sel(c"frame")).y == 20.0
+        assert Native.bounds(ref_for("scroll"), Native.sel(c"frame")).h == full.h
+    }
+}

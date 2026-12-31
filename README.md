@@ -42,7 +42,12 @@ The first time you launch AeroBliss without a file, choose **Not Now** to start 
 
 Drop a photo or video into the empty window or press **⌘O**. The welcome screen cycles through Pigeon Point, Paramin Hills, Castara and Paramin Sunset every 15 seconds. The empty viewer continues every 20 seconds. Reduce Motion keeps the photograph still.
 
-Open **Settings** with **⌘,** to change scaling, rotation, transitions and slideshow speed, or revisit **Set AeroBliss as Default…**.
+The viewer remembers its window size and position. Switching files keeps the window in place. Open **Settings** (⌘,) → **General** and click either **Appearance** preview. Changes take effect immediately and are saved automatically. You can keep Settings open while browsing.
+
+- **Modern** (default) extends photos behind a translucent 24-point title bar with the filename centred above the image. The title bar, window buttons and floating controls hide together after three seconds of inactivity or when the pointer leaves the viewer. Move the pointer over the viewer to bring them back, or uncheck **Automatically hide viewing controls** to keep them visible.
+- **Classic** shows the filename and folder position in the native title bar. Photos use the system window background, white in Light Mode. Controls stay visible below photos and videos. Switching back to Modern restores its auto-hide preference.
+
+**General** also controls automatic update checks. **Viewing** covers scaling, rotation, navigation, transitions and slideshow speed. **Defaults** lets you choose standard image and camera RAW associations separately. Changing a default requires an explicit request and may prompt for macOS approval.
 
 ## Keyboard shortcuts
 

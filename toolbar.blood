@@ -51,19 +51,101 @@ priv fn button(parent: u64, symbol: str, tip: str, center: f64, tag: u64, target
     b
 }
 
+priv fn strip_content(strip: u64) -> u64 needs { Native } {
+    if Native.cls(c"NSGlassEffectView") != 0 { get(strip, c"contentView") } else { strip }
+}
+
 priv fn toolbar_strip(content: u64, hidden: bool) -> u64 needs { Native } {
     let center = Native.bounds(content, Native.sel(c"bounds")).w / 2.0
-    let strip = make_view(c"NSVisualEffectView", Rect { x: center - 196.0, y: 7.0, w: 392.0, h: 40.0 })
+    let glass = Native.cls(c"NSGlassEffectView") != 0
+    let strip = make_view(if glass { c"NSGlassEffectView" } else { c"NSVisualEffectView" }, Rect { x: center - 196.0, y: control_inset(), w: 392.0, h: 40.0 })
     set(strip, c"setHidden:", flag(hidden))
-    set(strip, c"setMaterial:", 6)
-    set(strip, c"setBlendingMode:", 1)
-    set(strip, c"setWantsLayer:", 1)
-    set(strip, c"setState:", 1)
-    Native.real(get(strip, c"layer"), Native.sel(c"setCornerRadius:"), 20.0)
-    set(get(strip, c"layer"), c"setMasksToBounds:", 1)
+    if glass {
+        Native.real(strip, Native.sel(c"setCornerRadius:"), 20.0)
+        let items = make_view(c"NSView", Native.bounds(strip, Native.sel(c"bounds")))
+        set(items, c"setAutoresizingMask:", 18)
+        set(strip, c"setContentView:", items)
+    } else {
+        set(strip, c"setMaterial:", 15)
+        set(strip, c"setBlendingMode:", 1)
+        set(strip, c"setWantsLayer:", 1)
+        set(strip, c"setState:", 1)
+        Native.real(get(strip, c"layer"), Native.sel(c"setCornerRadius:"), 20.0)
+        set(get(strip, c"layer"), c"setMasksToBounds:", 1)
+    }
+    if ref_for("controlsIdle") != 0 { Native.real(strip, Native.sel(c"setAlphaValue:"), 0.0) }
     set(strip, c"setAutoresizingMask:", 5)
     let _ = send(content, c"addSubview:", strip)
     strip
+}
+
+priv fn controls_opacity(idle: bool) needs { Native } {
+    if (ref_for("controlsIdle") != 0) == idle { return }
+    let _ = get(ref_for("hideTimer"), c"invalidate")
+    put("hideTimer", 0)
+    put("controlsIdle", if idle { boxed(1) } else { 0 })
+    if !idle {
+        set(ref_for("idleStrip"), c"setHidden:", 0)
+        put("idleStrip", 0)
+        set(ref_for("caption"), c"setHidden:", 0)
+    }
+    let animate = !reduce_motion()
+    for index in 0..3 {
+        let light = send(ref_for("win"), c"standardWindowButton:", index)
+        Native.real(if animate { get(light, c"animator") } else { light }, Native.sel(c"setAlphaValue:"), if idle { 0.0 } else { 1.0 })
+    }
+    for key in ["photoStrip", "transport", "caption"] {
+        let strip = ref_for(key)
+        let view = if animate && get(strip, c"isHidden") == 0 { get(strip, c"animator") } else { strip }
+        Native.real(view, Native.sel(c"setAlphaValue:"), if idle { 0.0 } else { 1.0 })
+    }
+    if idle {
+        if animate { put("hideTimer", action_timer(0.26, false)) }
+        else { finish_controls_hide() }
+    }
+}
+
+// Remove the faded capsule from hit testing as well.
+priv fn finish_controls_hide() needs { Native } {
+    put("hideTimer", 0)
+    if ref_for("controlsIdle") == 0 { return }
+    let strip = if get(ref_for("photoStrip"), c"isHidden") == 0 { ref_for("photoStrip") } else { ref_for("transport") }
+    put("idleStrip", strip)
+    set(strip, c"setHidden:", 1)
+    set(ref_for("caption"), c"setHidden:", 1)
+}
+
+@c_fn("pv_controls_pointer")
+pub fn controls_pointer(_target: u64, cmd: u64, _event: u64) needs { Native } {
+    if cmd != Native.sel(c"mouseExited:") { show_controls(); return }
+    if classic_view() || ref_for("path") == 0 || disabled("KeepControlsVisible") || get(ref_for("zoomPopover"), c"isShown") != 0 { return }
+    let _ = get(ref_for("controlsTimer"), c"invalidate")
+    put("controlsTimer", 0)
+    controls_opacity(true)
+}
+
+priv fn show_controls() needs { Native } {
+    if ref_for("path") == 0 { return }
+    controls_opacity(false)
+    if classic_view() || disabled("KeepControlsVisible") { return }
+    if ref_for("controlsTimer") == 0 { put("controlsTimer", action_timer(3.0, false)) }
+    else { set(ref_for("controlsTimer"), c"setFireDate:", Native.double_box(Native.cls(c"NSDate"), Native.sel(c"dateWithTimeIntervalSinceNow:"), 3.0)) }
+}
+
+priv fn controls_timeout() needs { Native } {
+    put("controlsTimer", 0)
+    if classic_view() || ref_for("path") == 0 || disabled("KeepControlsVisible") { return }
+    let strip = if get(ref_for("photoStrip"), c"isHidden") == 0 { ref_for("photoStrip") } else { ref_for("transport") }
+    let frame = Native.bounds(strip, Native.sel(c"frame"))
+    let caption = Native.bounds(ref_for("caption"), Native.sel(c"frame"))
+    let mouse = Native.size(ref_for("win"), Native.sel(c"mouseLocationOutsideOfEventStream"))
+    if get(ref_for("zoomPopover"), c"isShown") != 0 ||
+        (mouse.w >= caption.x && mouse.w <= caption.x + caption.w && mouse.h >= caption.y && mouse.h <= caption.y + caption.h) ||
+        (mouse.w >= frame.x && mouse.w <= frame.x + frame.w && mouse.h >= frame.y && mouse.h <= frame.y + frame.h) {
+        put("controlsTimer", action_timer(3.0, false))
+        return
+    }
+    controls_opacity(true)
 }
 
 priv fn playback_buttons(strip: u64, target: u64, tip: str) -> u64 needs { Native } {
@@ -74,11 +156,17 @@ priv fn playback_buttons(strip: u64, target: u64, tip: str) -> u64 needs { Nativ
 }
 
 pub fn setup_controls(win: u64, content: u64, target: u64) needs { Native } {
-    let strip = toolbar_strip(content, false)
-    put("photoStrip", strip)
+    set(win, c"setAcceptsMouseMovedEvents:", 1)
+    // Mouse enter/exit and movement, active in the key window, following its visible rect.
+    let area = Native.tracking(get(Native.cls(c"NSTrackingArea"), c"alloc"), Native.sel(c"initWithRect:options:owner:userInfo:"), Native.bounds(content, Native.sel(c"bounds")), 0x223, target, 0)
+    set(content, c"addTrackingArea:", get(area, c"autorelease"))
+    let capsule = toolbar_strip(content, false)
+    put("photoStrip", capsule)
+    setup_caption(content)
+    let strip = strip_content(capsule)
 
     set(win, c"setSubtitle:", ns(""))
-    for x in [111.0f64, 349.0] {
+    for x in [128.0f64, 345.0] {
         let line = make_view(c"NSBox", Rect { x, y: 11.0, w: 1.0, h: 18.0 })
         set(line, c"setBoxType:", 2)
         set(strip, c"addSubview:", line)
@@ -89,12 +177,12 @@ pub fn setup_controls(win: u64, content: u64, target: u64) needs { Native } {
     let _ = Native.frame(options, Native.sel(c"setFrame:"), Rect { x: 40.0, y: 3.0, w: 20.0, h: 34.0 })
     set(options, c"setSymbolConfiguration:", Native.symbol_config(Native.cls(c"NSImageSymbolConfiguration"), Native.sel(c"configurationWithPointSize:weight:"), 10.0, 0.23))
     put("zoomOptions", options)
-    let _ = button(strip, "arrow.up.left.and.arrow.down.right", "Fit / Actual Size", 85.0, 21, target)
+    let _ = button(strip, "arrow.up.left.and.arrow.down.right", "Fit / Actual Size", 77.0, 21, target)
+    put("editorButton", button(strip, "pencil.tip.crop.circle", "Edit in Preview (⌘E)", 109.0, 35, target))
     put("slideButton", playback_buttons(strip, target, "Play or pause slideshow"))
-    put("editorButton", button(strip, "pencil", "Edit in Preview (⌘E)", 272.0, 35, target))
-    put("editButton8", button(strip, "rotate.left", "Rotate left and save", 302.0, 8, target))
-    put("editButton9", button(strip, "rotate.right", "Rotate right and save", 332.0, 9, target))
-    put("editButton22", button(strip, "trash", "Move to Trash (⌘ Delete)", 370.0, 22, target))
+    put("editButton8", button(strip, "rotate.left", "Rotate left and save", 283.0, 8, target))
+    put("editButton9", button(strip, "rotate.right", "Rotate right and save", 320.0, 9, target))
+    put("editButton22", button(strip, "trash", "Move to Trash (⌘ Delete)", 368.0, 22, target))
 
     let bar = get(Native.cls(c"NSMenu"), c"new")
     let application = submenu(bar, "AeroBliss")

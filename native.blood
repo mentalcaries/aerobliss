@@ -39,6 +39,15 @@ pub extern service Native {
     @c_symbol("pv_update_bytes") fn update_bytes_ptr() -> std.ffi.CFn<u64>
     @c_symbol("pv_update_done") fn update_done_ptr() -> std.ffi.CFn<u64>
     @c_symbol("pv_update_result") fn update_result_ptr() -> std.ffi.CFn<u64>
+    @c_symbol("pv_controls_pointer") fn pointer_ptr() -> std.ffi.CFn<u64>
+    @c_symbol("pv_viewer_layout") fn viewer_layout_ptr() -> std.ffi.CFn<u64>
+    @c_symbol("pv_align_lights") fn align_lights_ptr() -> std.ffi.CFn<u64>
+    fn convert_rect(o: u64, s: u64, move r: Rect, view: u64) -> Rect = "objc_msgSend"
+    @c_symbol("pv_settings_ids") fn settings_ids_ptr() -> std.ffi.CFn<u64>
+    @c_symbol("pv_settings_item") fn settings_item_ptr() -> std.ffi.CFn<u64>
+    @c_symbol("pv_settings_close") fn settings_close_ptr() -> std.ffi.CFn<u64>
+    fn gray(cls: u64, sel: u64, red: f64, green: f64, blue: f64, alpha: f64) -> u64 = "objc_msgSend"
+    fn tracking(o: u64, s: u64, move r: Rect, options: u64, owner: u64, info: u64) -> u64 = "objc_msgSend"
     fn real(o: u64, s: u64, v: f64) = "objc_msgSend"
     fn magnify(o: u64, s: u64, scale: f64, move point: Size) = "objc_msgSend"
     fn number(o: u64, s: u64) -> f64 = "objc_msgSend"

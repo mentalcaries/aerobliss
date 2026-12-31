@@ -8,6 +8,9 @@ hdiutil attach -readonly -noautoopen -nobrowse -mountpoint "$mount" "$1"
 trap 'hdiutil detach "$mount" && rmdir "$mount"' EXIT
 codesign --verify --deep --strict "$mount/$2.app"
 cmp LICENSE "$mount/$2.app/Contents/Resources/LICENSE"
+for name in classic modern; do
+    cmp "art/$name-preview.jpg" "$mount/$2.app/Contents/Resources/$name-preview.jpg"
+done
 test ! -L "$mount/Applications"
 test ! -e "$mount/Applications"
 for name in castara pigeon-point paramin-hills-view paramin-sunset-view; do

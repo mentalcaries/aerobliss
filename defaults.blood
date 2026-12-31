@@ -2,7 +2,6 @@ namespace viewer
 
 pub extern service DefaultsRuntime {
     @c_symbol("pv_defaults_select") fn select_ptr() -> std.ffi.CFn<u64>
-    @c_symbol("pv_defaults_close") fn close_ptr() -> std.ffi.CFn<u64>
     @c_symbol("pv_defaults_result") fn result_ptr() -> std.ffi.CFn<u64>
     @c_symbol("pv_defaults_completion") fn completion_ptr() -> std.ffi.CFn<u64>
     @c_symbol("pv_editor_completion") fn editor_ptr() -> std.ffi.CFn<u64>
@@ -23,13 +22,6 @@ priv fn handler_url(kind: u64) -> u64 needs { Native } {
 
 priv fn viewer_url() -> u64 needs { Native } {
     get(get(Native.cls(c"NSBundle"), c"mainBundle"), c"bundleURL")
-}
-
-priv fn default_notice(title: str, info: str) needs { Native } {
-    let alert = get(get(Native.cls(c"NSAlert"), c"new"), c"autorelease")
-    set(alert, c"setMessageText:", ns(title))
-    set(alert, c"setInformativeText:", ns(info))
-    let _ = get(alert, c"runModal")
 }
 
 // Capture-free Darwin global block. Its descriptor and literal are immutable.
@@ -65,7 +57,6 @@ priv fn install_defaults() -> bool needs { Native, DefaultsRuntime } {
     let cls = Native.subclass(Native.cls(c"NSObject"), c"PVDefaultApps", 0)
     if cls == 0 { return false }
     assert Native.method(cls, Native.sel(c"selectImages:"), DefaultsRuntime.select_ptr().raw(), c"v@:@")
-    assert Native.method(cls, Native.sel(c"windowShouldClose:"), DefaultsRuntime.close_ptr().raw(), c"B@:@")
     assert Native.method(cls, Native.sel(c"defaultResult:"), DefaultsRuntime.result_ptr().raw(), c"v@:@")
     Native.register(cls)
     put("defaultsTarget", get(get(cls, c"new"), c"autorelease"))
@@ -138,10 +129,6 @@ priv fn finish_format(queue: u64, verified: bool) -> bool needs { Native } {
 @c_fn("pv_defaults_select")
 pub fn defaults_select(_target: u64, _cmd: u64, button: u64) needs { Native } {
     if ref_for("defaultsQueue") != 0 { return }
-    if button == ref_for("defaultsDone") {
-        let _ = get(app(), c"stopModal")
-        return
-    }
     if button == ref_for("defaultsSwitch") {
         let raw = ref_for("defaultsRows") == ref_for("standardRows")
         set(ref_for("standardPanel"), c"setHidden:", flag(raw))
@@ -156,14 +143,6 @@ pub fn defaults_select(_target: u64, _cmd: u64, button: u64) needs { Native } {
     if get(queue, c"count") == 0 { return }
     put("defaultsQueue", queue)
     apply_next()
-}
-
-@c_fn("pv_defaults_close")
-pub fn defaults_close(_target: u64, _cmd: u64, window: u64) -> bool needs { Native } {
-    if ref_for("defaultsQueue") == 0 && window == get(app(), c"modalWindow") {
-        let _ = get(app(), c"stopModal")
-    }
-    false
 }
 
 priv fn format_queue(rows: u64, button: u64, all: u64) -> u64 needs { Native } {
@@ -206,7 +185,8 @@ priv fn refresh_defaults(status: str) needs { Native } {
     set(all, c"setEnabled:", flag(count > 0 && pending == 0))
     let title = if rows == ref_for("rawRows") { "Set All RAW" } else { "Set All" }
     set(all, c"setTitle:", ns("$title ($count)"))
-    set(ref_for("defaultsDone"), c"setEnabled:", flag(pending == 0))
+    set(ref_for("GeneralItem"), c"setEnabled:", flag(pending == 0))
+    set(ref_for("ViewingItem"), c"setEnabled:", flag(pending == 0))
     let summary = if count == 0 { "No remaining formats to change." } else if count == 1 {
         "Set All may prompt once."
     } else { "Set All may prompt up to $count times." }
@@ -286,33 +266,8 @@ priv fn defaults_panel(root: u64) needs { Native } {
     }
     view = root
     put("defaultsStatus", format_label(view, "", 24.0, 30.0, 400.0, false))
-    put("defaultsAll", format_button(view, "Set All", 435.0, 24.0, 136.0))
-    let done = format_button(view, "Done", 577.0, 24.0, 101.0)
-    set(done, c"setKeyEquivalent:", ns("\r"))
-    put("defaultsDone", done)
+    put("defaultsAll", format_button(view, "Set All", 535.0, 24.0, 144.0))
     refresh_defaults("")
-}
-
-pub fn default_settings() needs { Native, DefaultsRuntime } {
-    if ref_for("defaultsRows") != 0 || ref_for("defaultsQueue") != 0 { return }
-    if !install_defaults() || text_of(get(viewer_url(), c"pathExtension")) != "app" {
-        default_notice("Default apps unavailable", "Open AeroBliss from its application bundle.")
-        return
-    }
-    let win = Native.window(get(Native.cls(c"NSWindow"), c"alloc"), Native.sel(c"initWithContentRect:styleMask:backing:defer:"), Rect { x: 0.0, y: 0.0, w: 700.0, h: 540.0 }, 3, 2, 0)
-    set(win, c"setReleasedWhenClosed:", 0)
-    set(win, c"setTitle:", ns("Default Photo Viewer"))
-    set(win, c"setDelegate:", ref_for("defaultsTarget"))
-    defaults_panel(get(win, c"contentView"))
-    let _ = get(win, c"center")
-    let _ = send(app(), c"runModalForWindow:", win)
-    set(win, c"orderOut:", 0)
-    clear_defaults_panel()
-    let _ = get(win, c"release")
-}
-
-priv fn clear_defaults_panel() needs { Native } {
-    for key in ["defaultsRows", "defaultsStatus", "defaultsAll", "defaultsDone", "defaultsSwitch", "standardPanel", "rawPanel", "rawRows", "standardRows"] { put(key, 0) }
 }
 
 test "default viewer offers only images and stops a batch on Keep" {
@@ -360,10 +315,9 @@ test "default viewer offers only images and stops a batch on Keep" {
         assert !finish_format(queue, false)
         assert ref_for("defaultsQueue") == 0
         assert text_of(get(ref_for("defaultsStatus"), c"stringValue")).contains("Stopped at PNG")
-        assert get(ref_for("defaultsDone"), c"isEnabled") != 0
+        assert get(ref_for("defaultsSwitch"), c"isEnabled") != 0
         put("defaultsQueue", format_queue(rows, all, all))
         defaults_result(0, 0, boxed(1))
         assert ref_for("defaultsQueue") == 0
-        clear_defaults_panel()
     }
 }

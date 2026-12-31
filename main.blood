@@ -51,6 +51,16 @@ priv fn dock_icon(application: u64) needs { Native } {
 priv fn controller() -> u64 needs { Native } {
     let cls = Native.subclass(Native.cls(c"NSObject"), c"PVController", 0)
     assert Native.method(cls, Native.sel(c"viewerAction:"), Native.action_ptr().raw(), c"v@:@")
+    assert Native.method(cls, Native.sel(c"viewerLayout:"), Native.viewer_layout_ptr().raw(), c"v@:@")
+    assert Native.method(cls, Native.sel(c"windowDidUpdate:"), Native.align_lights_ptr().raw(), c"v@:@")
+    for selector in [c"toolbarDefaultItemIdentifiers:", c"toolbarAllowedItemIdentifiers:", c"toolbarSelectableItemIdentifiers:"] {
+        assert Native.method(cls, Native.sel(selector), Native.settings_ids_ptr().raw(), c"@@:@")
+    }
+    assert Native.method(cls, Native.sel(c"toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:"), Native.settings_item_ptr().raw(), c"@@:@@B")
+    assert Native.method(cls, Native.sel(c"windowShouldClose:"), Native.settings_close_ptr().raw(), c"B@:@")
+    for selector in [c"mouseEntered:", c"mouseMoved:", c"mouseExited:"] {
+        assert Native.method(cls, Native.sel(selector), Native.pointer_ptr().raw(), c"v@:@")
+    }
     assert Native.method(cls, Native.sel(c"viewerTask:"), Native.task_ptr().raw(), c"v@:@")
     assert Native.method(cls, Native.sel(c"viewerDone:"), Native.done_ptr().raw(), c"v@:@")
     assert Native.method(cls, Native.sel(c"URLSession:dataTask:didReceiveData:"), Native.update_bytes_ptr().raw(), c"v@:@@@")
@@ -60,19 +70,24 @@ priv fn controller() -> u64 needs { Native } {
     get(cls, c"new")
 }
 
+priv fn viewer_background() -> u64 needs { Native } {
+    Native.gray(Native.cls(c"NSColor"), Native.sel(c"colorWithSRGBRed:green:blue:alpha:"), 24.0 / 255.0, 24.0 / 255.0, 24.0 / 255.0, 1.0)
+}
+
 priv fn photo_surface(content: u64, target: u64) -> u64 needs { Native, ZoomRuntime } {
-    let scroll = make_view(c"NSScrollView", Rect { x: 0.0, y: 54.0, w: 960.0, h: 606.0 })
+    let scroll = make_view(c"NSScrollView", Native.bounds(content, Native.sel(c"bounds")))
+    set(scroll, c"setAutomaticallyAdjustsContentInsets:", 0)
     set(scroll, c"setWantsLayer:", 1)
     set(scroll, c"setAutoresizingMask:", 18)
     set(scroll, c"setAllowsMagnification:", 1)
     Native.real(scroll, Native.sel(c"setMaxMagnification:"), 64.0)
-    let image = make_view(c"NSImageView", Rect { x: 0.0, y: 0.0, w: 960.0, h: 606.0 })
+    let image = make_view(c"NSImageView", Native.bounds(content, Native.sel(c"bounds")))
     set(image, c"setWantsLayer:", 1)
     set(image, c"setAnimates:", 1)
     set(content, c"addSubview:", scroll)
     configure_zoom(scroll, image, target)
     // Include the letterbox area in the dissolve, even for transparent images.
-    set(scroll, c"setBackgroundColor:", get(Native.cls(c"NSColor"), c"windowBackgroundColor"))
+    set(scroll, c"setBackgroundColor:", viewer_background())
     set(scroll, c"setDrawsBackground:", 1)
     scroll
 }
@@ -133,13 +148,18 @@ pub fn main() {
         set(preferences, c"registerDefaults:", defaults)
         let _ = send(application, c"setActivationPolicy:", 0)
         dock_icon(application)
-        let win = Native.window(get(Native.cls(c"NSWindow"), c"alloc"), Native.sel(c"initWithContentRect:styleMask:backing:defer:"), Rect { x: 0.0, y: 0.0, w: 960.0, h: 660.0 }, 15, 2, 0)
+        // Full-size content retains AppKit's title-bar drag region and window buttons.
+        let win = Native.window(get(Native.cls(c"NSWindow"), c"alloc"), Native.sel(c"initWithContentRect:styleMask:backing:defer:"), Rect { x: 0.0, y: 0.0, w: 960.0, h: 660.0 }, 15 | 32768, 2, 0)
         let _ = send(win, c"setTitle:", ns("AeroBliss"))
         Native.set_size(win, Native.sel(c"setContentMinSize:"), Size { w: 408.0, h: 300.0 })
         set(win, c"setReleasedWhenClosed:", 0)
+        let frame_name = ns("AeroBlissViewer")
+        if send(win, c"setFrameUsingName:", frame_name) == 0 { let _ = get(win, c"center") }
+        set(win, c"setFrameAutosaveName:", frame_name)
         put("win", win)
         let target = controller()
         put("target", target)
+        set(win, c"setDelegate:", target)
         for key in ["scan", "load", "prefetch", "refine"] {
             let queue = get(Native.cls(c"NSOperationQueue"), c"new")
             set(queue, c"setMaxConcurrentOperationCount:", 1)
@@ -152,8 +172,10 @@ pub fn main() {
         let content = get(win, c"contentView")
         canvas(content, target)
         setup_controls(win, content, target)
+        apply_appearance(disabled("ClassicAppearance"))
+        set(content, c"setPostsFrameChangedNotifications:", 1)
+        ZoomRuntime.observe(get(Native.cls(c"NSNotificationCenter"), c"defaultCenter"), Native.sel(c"addObserver:selector:name:object:"), target, Native.sel(c"viewerLayout:"), ns("NSViewFrameDidChangeNotification"), content)
         install_delegate()
-        let _ = get(win, c"center")
         let args = std.os.args()
         if args.len() > 0 && args[0].starts_with("/") { open_file(args[0]) }
         let _ = get(application, c"run")

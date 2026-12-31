@@ -32,7 +32,7 @@ test "AppKit right arrow reaches the viewer and updates selection" {
         put("target", target)
         setup_controls(0, content, target)
         let strip = send(get(content, c"subviews"), c"objectAtIndex:", 0)
-        let controls = get(strip, c"subviews")
+        let controls = get(strip_content(strip), c"subviews")
         let tags: Vec<u64> = []
         for i in 0..get(controls, c"count") {
             let control = send(controls, c"objectAtIndex:", i)
@@ -40,7 +40,11 @@ test "AppKit right arrow reaches the viewer and updates selection" {
             assert get(control, c"image") != 0
             tags.push(get(control, c"tag"))
         }
-        assert tags == [24, 20, 21, 1, 13, 2, 35, 8, 9, 22]
+        assert tags == [24, 20, 21, 35, 1, 13, 2, 8, 9, 22]
+        let fit = Native.bounds(send(strip_content(strip), c"viewWithTag:", 21), Native.sel(c"frame"))
+        let edit = Native.bounds(ref_for("editorButton"), Native.sel(c"frame"))
+        let previous = Native.bounds(send(strip_content(strip), c"viewWithTag:", 1), Native.sel(c"frame"))
+        assert fit.x + fit.w <= edit.x && edit.x + edit.w < previous.x
         assert get(ref_for("editorButton"), c"isEnabled") == 0
         external_controls(ns("/sample.mov"))
         assert text_of(get(ref_for("editorMenu"), c"title")) == "Open in QuickTime Player"
@@ -73,6 +77,14 @@ test "AppKit right arrow reaches the viewer and updates selection" {
         let event = Events.key(Native.cls(c"NSEvent"), Native.sel(c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"), 10, Size { w: 0.0, h: 0.0 }, 10485760, 0.0, 0, 0, right, right, false, 124)
         assert send(get(app(), c"mainMenu"), c"performKeyEquivalent:", event) != 0
         assert text_of(ref_for("path")) == "/b.jpg"
+        assert text_of(get(ref_for("captionName"), c"stringValue")) == "b.jpg"
+        assert get(get(ref_for("caption"), c"subviews"), c"count") == 2
+        let bar = Native.bounds(ref_for("caption"), Native.sel(c"frame"))
+        let bounds = Native.bounds(content, Native.sel(c"bounds"))
+        assert bar.x == 0.0 && bar.w == bounds.w && bar.h == 24.0 && bar.y == bounds.h - 24.0
+        let name = Native.bounds(ref_for("captionName"), Native.sel(c"frame"))
+        assert name.x * 2.0 + name.w == bar.w && name.x >= 80.0
+        assert get(ref_for("caption"), c"isHidden") == 0
         // A second selection of the same path must invalidate the older load.
         let old = ref_for("pending")
         assert old != 0
@@ -88,6 +100,8 @@ test "AppKit right arrow reaches the viewer and updates selection" {
 
         canvas(content, target)
         for key in ["scroll", "spare"] {
+            let viewport = Native.bounds(ref_for(key), Native.sel(c"frame"))
+            assert viewport.y == 0.0 && viewport.h == 660.0
             assert get(ref_for(key), c"hasHorizontalScroller") == 0
             assert get(ref_for(key), c"hasVerticalScroller") == 0
         }
@@ -149,7 +163,7 @@ test "AppKit right arrow reaches the viewer and updates selection" {
         assert interrupt_edit(22)
         assert !interrupt_edit(2)
         put("readyTimer", 0)
-        let movie = video_view(0.0, 54.0, 960.0, 606.0)
+        let movie = video_view(0.0, 0.0, 960.0, 660.0)
         set(content, c"addSubview:", movie)
         put("lastFrame", 0)
         put("rapid", 0)
@@ -179,6 +193,7 @@ test "AppKit right arrow reaches the viewer and updates selection" {
         assert get(ref_for("landscapeIndex"), c"unsignedLongLongValue") < 4
         assert ref_for("welcome") == 0 && ref_for("landing") == 0
         empty_view()
+        assert get(ref_for("caption"), c"isHidden") != 0
         assert ref_for("landing") != 0 && ref_for("landscapeTimer") != 0
         assert get(strip, c"isHidden") != 0 && get(ref_for("scroll"), c"isHidden") != 0
         open_file("/camera.NEF")
@@ -196,6 +211,14 @@ test "AppKit right arrow reaches the viewer and updates selection" {
         }
         assert ref_for("landing") == 0 && ref_for("landscapeTimer") == 0
         assert get(strip, c"isHidden") == 0
+        controls_opacity(true)
+        let _ = get(ref_for("hideTimer"), c"invalidate")
+        if ref_for("hideTimer") != 0 { finish_controls_hide() }
+        assert get(strip, c"isHidden") != 0
+        assert get(ref_for("caption"), c"isHidden") != 0
+        set(target, c"mouseMoved:", 0)
+        assert get(ref_for("caption"), c"isHidden") == 0
+        assert get(strip, c"isHidden") == 0 && ref_for("controlsIdle") == 0
         let photo = ns("art/castara.jpeg")
         let files = send(Native.cls(c"NSArray"), c"arrayWithObject:", photo)
         put("externalFiles", send(Native.cls(c"NSSet"), c"setWithObject:", photo))
