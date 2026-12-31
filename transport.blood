@@ -72,12 +72,12 @@ priv fn place_control(key: str, x: f64, w: f64, h: f64) needs { Native } {
 }
 
 priv fn movie_controls(w: f64) needs { Native } {
-    // The narrowest strip is 382 pt halfway through the expansion.
+    // The narrowest strip is 392 pt.
     // Interpolate to the Balanced layout without moving the center controls.
-    let t = (w - 382.0) / 278.0
+    let t = (w - 392.0) / 268.0
     let center = w / 2.0
     let size = 26.0 + 8.0 * t
-    let seek = 32.0 + 133.0 * t
+    let seek = 35.0 + 130.0 * t
     let volume = 40.0 + 80.0 * t
     let x = center + 94.0 + 16.0 * t
     place_control("seekDivider", center - 67.0, 1.0, 18.0)
@@ -102,7 +102,7 @@ priv fn draw_toolbar(progress: f64) needs { Native } {
     let movie = progress >= 0.5
     let strip = if movie { video } else { photo }
     let available = Native.bounds(get(strip, c"superview"), Native.sel(c"bounds")).w
-    let w = 372.0 + progress * (std.num.clamp(available - 16.0, 392.0, 660.0) - 372.0)
+    let w = 392.0 + progress * (std.num.clamp(available - 16.0, 392.0, 660.0) - 392.0)
     let shift = (w - Native.bounds(strip, Native.sel(c"bounds")).w) / 2.0
     let _ = Native.frame(strip, Native.sel(c"setFrame:"), Rect { x: (available - w) / 2.0, y: 7.0, w, h: 40.0 })
     // Swap strips when both sets of side controls are transparent. Translate

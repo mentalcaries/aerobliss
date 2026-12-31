@@ -6,6 +6,9 @@ priv fn menu_item(menu: u64, title: str, key: str, mask: u64, tag: u64, target: 
     let _ = send(item, c"setTag:", tag)
     let _ = send(item, c"setKeyEquivalentModifierMask:", mask)
     let _ = send(menu, c"addItem:", item)
+    if tag == 34 { put("updateMenu", item) }
+    if tag == 35 { put("editorMenu", item) }
+    if tag == 36 { put("revealMenu", item) }
     if tag == 8 || tag == 9 || tag == 22 {
         set(menu, c"setAutoenablesItems:", 0)
         put("editMenu$tag", item)
@@ -22,7 +25,7 @@ priv fn submenu(bar: u64, title: str) -> u64 needs { Native } {
 }
 
 priv fn button(parent: u64, symbol: str, tip: str, center: f64, tag: u64, target: u64) -> u64 needs { Native } {
-    let size = if tag == 13 { 40.0 } else { 34.0 }
+    let size = if tag == 13 { 40.0 } else if tag == 8 || tag == 9 || tag == 35 { 30.0 } else { 34.0 }
     let b = make_view(c"NSButton", Rect { x: center - size / 2.0, y: (40.0 - size) / 2.0, w: size, h: size })
     let image = Native.two(Native.cls(c"NSImage"), Native.sel(c"imageWithSystemSymbolName:accessibilityDescription:"), ns(symbol), ns(tip))
     let _ = send(b, c"setImage:", image)
@@ -50,7 +53,7 @@ priv fn button(parent: u64, symbol: str, tip: str, center: f64, tag: u64, target
 
 priv fn toolbar_strip(content: u64, hidden: bool) -> u64 needs { Native } {
     let center = Native.bounds(content, Native.sel(c"bounds")).w / 2.0
-    let strip = make_view(c"NSVisualEffectView", Rect { x: center - 186.0, y: 7.0, w: 372.0, h: 40.0 })
+    let strip = make_view(c"NSVisualEffectView", Rect { x: center - 196.0, y: 7.0, w: 392.0, h: 40.0 })
     set(strip, c"setHidden:", flag(hidden))
     set(strip, c"setMaterial:", 6)
     set(strip, c"setBlendingMode:", 1)
@@ -64,9 +67,9 @@ priv fn toolbar_strip(content: u64, hidden: bool) -> u64 needs { Native } {
 }
 
 priv fn playback_buttons(strip: u64, target: u64, tip: str) -> u64 needs { Native } {
-    let _ = button(strip, "backward.end.fill", "Previous", 143.0, 1, target)
-    let play = button(strip, "play.fill", tip, 186.0, 13, target)
-    let _ = button(strip, "forward.end.fill", "Next", 229.0, 2, target)
+    let _ = button(strip, "backward.end.fill", "Previous", 153.0, 1, target)
+    let play = button(strip, "play.fill", tip, 196.0, 13, target)
+    let _ = button(strip, "forward.end.fill", "Next", 239.0, 2, target)
     play
 }
 
@@ -75,7 +78,7 @@ pub fn setup_controls(win: u64, content: u64, target: u64) needs { Native } {
     put("photoStrip", strip)
 
     set(win, c"setSubtitle:", ns(""))
-    for x in [102.0f64, 321.0] {
+    for x in [111.0f64, 349.0] {
         let line = make_view(c"NSBox", Rect { x, y: 11.0, w: 1.0, h: 18.0 })
         set(line, c"setBoxType:", 2)
         set(strip, c"addSubview:", line)
@@ -86,21 +89,25 @@ pub fn setup_controls(win: u64, content: u64, target: u64) needs { Native } {
     let _ = Native.frame(options, Native.sel(c"setFrame:"), Rect { x: 40.0, y: 3.0, w: 20.0, h: 34.0 })
     set(options, c"setSymbolConfiguration:", Native.symbol_config(Native.cls(c"NSImageSymbolConfiguration"), Native.sel(c"configurationWithPointSize:weight:"), 10.0, 0.23))
     put("zoomOptions", options)
-    let _ = button(strip, "arrow.up.left.and.arrow.down.right", "Fit / Actual Size", 79.0, 21, target)
+    let _ = button(strip, "arrow.up.left.and.arrow.down.right", "Fit / Actual Size", 85.0, 21, target)
     put("slideButton", playback_buttons(strip, target, "Play or pause slideshow"))
-    put("editButton8", button(strip, "rotate.left", "Rotate left and save", 265.0, 8, target))
-    put("editButton9", button(strip, "rotate.right", "Rotate right and save", 301.0, 9, target))
-    put("editButton22", button(strip, "trash", "Move to Trash (⌘ Delete)", 343.0, 22, target))
+    put("editorButton", button(strip, "pencil", "Edit in Preview (⌘E)", 272.0, 35, target))
+    put("editButton8", button(strip, "rotate.left", "Rotate left and save", 302.0, 8, target))
+    put("editButton9", button(strip, "rotate.right", "Rotate right and save", 332.0, 9, target))
+    put("editButton22", button(strip, "trash", "Move to Trash (⌘ Delete)", 370.0, 22, target))
 
     let bar = get(Native.cls(c"NSMenu"), c"new")
     let application = submenu(bar, "AeroBliss")
     menu_item(application, "About AeroBliss", "", 0, 30, target)
+    menu_item(application, "Check for Updates…", "", 0, 34, target)
     set(application, c"addItem:", get(Native.cls(c"NSMenuItem"), c"separatorItem"))
     menu_item(application, "Settings…", ",", 1048576, 12, target)
     set(application, c"addItem:", get(Native.cls(c"NSMenuItem"), c"separatorItem"))
     menu_item(application, "Quit AeroBliss", "q", 1048576, 16, target)
     let file = submenu(bar, "File")
     menu_item(file, "Open…", "o", 1048576, 11, target)
+    menu_item(file, "Edit in Preview", "e", 1048576, 35, target)
+    menu_item(file, "Show in Finder", "r", 1048576 | 131072, 36, target)
     menu_item(file, "Move to Trash", "\u{7f}", 1048576, 22, target)
     menu_item(file, "Close", "w", 1048576, 17, target)
     let edit = submenu(bar, "Edit")
@@ -114,11 +121,12 @@ pub fn setup_controls(win: u64, content: u64, target: u64) needs { Native } {
     menu_item(view, "Zoom In", "+", 1048576, 4, target)
     menu_item(view, "Fit", "0", 1048576, 5, target)
     menu_item(view, "Actual Size", "1", 1048576, 6, target)
-    menu_item(view, "Rotate Left", "r", 1048576 | 131072, 8, target)
+    menu_item(view, "Rotate Left", "l", 1048576, 8, target)
     menu_item(view, "Rotate Right", "r", 1048576, 9, target)
     menu_item(view, "Slideshow", "", 0, 10, target)
     menu_item(view, "Play / Pause", " ", 0, 13, target)
     menu_item(view, "Full Screen", "f", 1179648, 7, target)
     menu_item(view, "Escape", "\u{1b}", 0, 19, target)
     let _ = send(app(), c"setMainMenu:", bar)
+    external_controls(0)
 }

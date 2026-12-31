@@ -23,7 +23,7 @@ test "folder sorts numeric names and ignores hidden files and directories" {
 }
 
 test "AppKit right arrow reaches the viewer and updates selection" {
-    provide { Native, Events, ZoomRuntime, LandingRuntime } {
+    provide { Native, Events, ZoomRuntime, LandingRuntime, Video } {
         let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
         defer { let _ = get(pool, c"drain") }
         let _ = app()
@@ -40,7 +40,11 @@ test "AppKit right arrow reaches the viewer and updates selection" {
             assert get(control, c"image") != 0
             tags.push(get(control, c"tag"))
         }
-        assert tags == [24, 20, 21, 1, 13, 2, 8, 9, 22]
+        assert tags == [24, 20, 21, 1, 13, 2, 35, 8, 9, 22]
+        assert get(ref_for("editorButton"), c"isEnabled") == 0
+        external_controls(ns("/sample.mov"))
+        assert text_of(get(ref_for("editorMenu"), c"title")) == "Open in QuickTime Player"
+        external_controls(0)
         // Verify the shortcut while there is no current file to move.
         let delete = ns("\u{7f}")
         let deletion = Events.key(Native.cls(c"NSEvent"), Native.sel(c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"), 10, Size { w: 0.0, h: 0.0 }, 1048576, 0.0, 0, 0, delete, delete, false, 51)
@@ -178,16 +182,39 @@ test "AppKit right arrow reaches the viewer and updates selection" {
         assert ref_for("landing") != 0 && ref_for("landscapeTimer") != 0
         assert get(strip, c"isHidden") != 0 && get(ref_for("scroll"), c"isHidden") != 0
         open_file("/camera.NEF")
+        assert text_of(get(ref_for("editorMenu"), c"title")) == "Open in Preview"
+        assert get(ref_for("editorButton"), c"isEnabled") != 0
         for tag in [8u64, 9, 22] {
             assert get(ref_for("editButton$tag"), c"isEnabled") == 0
             assert get(ref_for("editMenu$tag"), c"isEnabled") == 0
         }
         open_file("/a.jpg")
+        assert text_of(get(ref_for("editorMenu"), c"title")) == "Edit in Preview"
         for tag in [8u64, 9, 22] {
             assert get(ref_for("editButton$tag"), c"isEnabled") != 0
             assert get(ref_for("editMenu$tag"), c"isEnabled") != 0
         }
         assert ref_for("landing") == 0 && ref_for("landscapeTimer") == 0
         assert get(strip, c"isHidden") == 0
+        let photo = ns("art/castara.jpeg")
+        let files = send(Native.cls(c"NSArray"), c"arrayWithObject:", photo)
+        put("externalFiles", send(Native.cls(c"NSSet"), c"setWithObject:", photo))
+        start(photo, files)
+        let original = get(ref_for("session"), c"retain")
+        defer { let _ = get(original, c"release") }
+        assert ref_for("editorSnapshot") != 0
+        became_active(0, 0, 0)
+        assert ref_for("session") == original
+        let missing = ns("/AeroBliss-unavailable-test.jpg")
+        put("externalFiles", send(Native.cls(c"NSSet"), c"setWithObject:", missing))
+        put("path", missing)
+        became_active(0, 0, 0)
+        assert ref_for("session") == original && ref_for("editorSnapshot") != 0
+        put("path", photo)
+        put("externalFiles", send(Native.cls(c"NSSet"), c"setWithObject:", photo))
+        store(ref_for("editorSnapshot"), "NSFileSize", boxed(0))
+        became_active(0, 0, 0)
+        assert ref_for("session") != original && ref_for("files") == files
+        assert ref_for("pending") != 0
     }
 }

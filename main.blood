@@ -53,6 +53,9 @@ priv fn controller() -> u64 needs { Native } {
     assert Native.method(cls, Native.sel(c"viewerAction:"), Native.action_ptr().raw(), c"v@:@")
     assert Native.method(cls, Native.sel(c"viewerTask:"), Native.task_ptr().raw(), c"v@:@")
     assert Native.method(cls, Native.sel(c"viewerDone:"), Native.done_ptr().raw(), c"v@:@")
+    assert Native.method(cls, Native.sel(c"URLSession:dataTask:didReceiveData:"), Native.update_bytes_ptr().raw(), c"v@:@@@")
+    assert Native.method(cls, Native.sel(c"URLSession:task:didCompleteWithError:"), Native.update_done_ptr().raw(), c"v@:@@@")
+    assert Native.method(cls, Native.sel(c"updateResult:"), Native.update_result_ptr().raw(), c"v@:@")
     Native.register(cls)
     get(cls, c"new")
 }

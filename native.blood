@@ -36,6 +36,9 @@ pub extern service Native {
     @c_symbol("pv_action") fn action_ptr() -> std.ffi.CFn<u64>
     @c_symbol("pv_task") fn task_ptr() -> std.ffi.CFn<u64>
     @c_symbol("pv_done") fn done_ptr() -> std.ffi.CFn<u64>
+    @c_symbol("pv_update_bytes") fn update_bytes_ptr() -> std.ffi.CFn<u64>
+    @c_symbol("pv_update_done") fn update_done_ptr() -> std.ffi.CFn<u64>
+    @c_symbol("pv_update_result") fn update_result_ptr() -> std.ffi.CFn<u64>
     fn real(o: u64, s: u64, v: f64) = "objc_msgSend"
     fn magnify(o: u64, s: u64, scale: f64, move point: Size) = "objc_msgSend"
     fn number(o: u64, s: u64) -> f64 = "objc_msgSend"

@@ -34,6 +34,7 @@ In the default viewer panel, choose **Camera RAW** to change RAW associations se
 
 - **Zoom.** Double-click to switch between fit and actual size. Click the magnifier to step through presets, Option-click to go back, or open the chevron to drag the slider or type a percentage.
 - **Scaling.** Original keeps small photos at their native resolution. Smart Fit enlarges them up to 2× using Lanczos interpolation. Fill Window makes the whole photo as large as possible without cropping.
+- **External editing.** Click the pencil or press **⌘E** to open the original photo in Preview. Save and return to AeroBliss to see the changes. RAW support in Preview varies by camera. For videos, **⌘E** opens QuickTime Player. This leaves your default apps unchanged.
 - **Rotation.** Turning a photo **saves the change to disk** when its orientation can be updated losslessly. By default, the whole photo stays visible after a turn. Choose **Restore previous zoom** to return to the detail you were inspecting.
 - **Undo.** Press **⌘Z** to reverse the most recent rotation or move to Trash in the current session. Restoring a file requires its original path to be free. If macOS blocks access to Trash, use **Put Back** in Finder.
 
@@ -51,7 +52,9 @@ Open **Settings** with **⌘,** to change scaling, rotation, transitions and sli
 | Space | Toggle slideshow or video playback |
 | ⌘+ / ⌘− | Step through zoom presets |
 | ⌘0 / ⌘1 | Preferred fit / actual size |
-| ⌘R / ⇧⌘R | Rotate right / left and save |
+| ⌘R / ⌘L | Rotate right / left and save |
+| ⌘E | Open in Preview or QuickTime Player |
+| ⇧⌘R | Show in Finder |
 | ⌘Delete / ⌘Z | Move to Trash / undo |
 | ⌃⌘F / Esc | Toggle full screen / stop slideshow and exit full screen |
 
@@ -78,7 +81,7 @@ Run `blood check`, `blood lint` and `blood test --engine native` in a logged-in 
 
 ## Privacy and license
 
-AeroBliss processes files locally. This beta has no telemetry, accounts or automatic update checks. See [security and privacy](SECURITY.md) for details and how to report a vulnerability.
+AeroBliss processes files locally, with no accounts or analytics. By default it checks GitHub Releases after launch, at most once every 24 hours. Turn off **Automatically check for updates** in Settings or use **AeroBliss → Check for Updates…** at any time. Downloads open in your browser. See [security and privacy](SECURITY.md) for details and how to report a vulnerability.
 
 Source code © 2026 [mentalcaries](https://github.com/mentalcaries), released under the [MIT License](LICENSE). The AeroBliss name, icon and photographs of Pigeon Point, Castara and Paramin are reserved separately.
 

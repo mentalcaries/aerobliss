@@ -1,0 +1,88 @@
+namespace viewer
+
+priv fn editor_title(path: str) -> str {
+    if is_movie(path) { "Open in QuickTime Player" }
+    else if !raw_type(path).is_empty() { "Open in Preview" }
+    else { "Edit in Preview" }
+}
+
+priv fn external_controls(path: u64) needs { Native } {
+    let title = editor_title(text_of(path))
+    set(ref_for("editorMenu"), c"setTitle:", ns(title))
+    set(ref_for("editorButton"), c"setToolTip:", ns("$title (⌘E)"))
+    set(ref_for("editorButton"), c"setAccessibilityLabel:", ns(title))
+    for key in ["editorMenu", "revealMenu", "editorButton"] {
+        set(ref_for(key), c"setEnabled:", flag(path != 0))
+    }
+}
+
+@c_fn("pv_editor_error")
+pub fn editor_error(_target: u64, _cmd: u64, error: u64) needs { Native } {
+    installer_notice("Couldn’t open the editor", text_of(get(error, c"localizedDescription")))
+}
+
+@c_fn("pv_editor_completion")
+pub fn editor_completion(_block: u64, _application: u64, error: u64) needs { Native } {
+    if error == 0 { return }
+    let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+    let receiver = get(get(Native.cls(c"PVEditorResult"), c"new"), c"autorelease")
+    let _ = Native.three(receiver, Native.sel(c"performSelectorOnMainThread:withObject:waitUntilDone:"), Native.sel(c"editorError:"), error, 0)
+    let _ = get(pool, c"drain")
+}
+
+priv fn editor_block() -> u64 needs { Native, DefaultsRuntime } {
+    if ref_for("editorBlock") == 0 {
+        let cls = Native.subclass(Native.cls(c"NSObject"), c"PVEditorResult", 0)
+        if cls == 0 { return 0 }
+        assert Native.method(cls, Native.sel(c"editorError:"), DefaultsRuntime.editor_error_ptr().raw(), c"v@:@")
+        Native.register(cls)
+        let descriptor = block_descriptor()
+        put("editorDescriptor", descriptor)
+        put("editorBlock", completion_data(descriptor, DefaultsRuntime.editor_ptr().raw()))
+    }
+    get(ref_for("editorBlock"), c"bytes")
+}
+
+priv fn open_external(reveal_only: bool) needs { Native, Video, DefaultsRuntime } {
+    let path = ref_for("path")
+    if path == 0 { return }
+    slide(true)
+    video_stop(ref_for("video"))
+    let url = send(Native.cls(c"NSURL"), c"fileURLWithPath:", path)
+    let files = send(Native.cls(c"NSArray"), c"arrayWithObject:", url)
+    if reveal_only { set(workspace(), c"activateFileViewerSelectingURLs:", files); return }
+    let name = text_of(path)
+    let editor = if is_movie(name) { "QuickTime Player" } else { "Preview" }
+    let location = ns("/System/Applications/$editor.app")
+    let editor_url = Native.two(Native.cls(c"NSURL"), Native.sel(c"fileURLWithPath:isDirectory:"), location, 1)
+    let snapshot = trash_snapshot(path)
+    if snapshot == 0 || !supported(name) { warning("This file is unavailable for editing."); return }
+    let block = editor_block()
+    if block == 0 { warning("Couldn’t prepare $editor."); return }
+    if ref_for("externalFiles") == 0 { put("externalFiles", get(Native.cls(c"NSMutableSet"), c"set")) }
+    set(ref_for("externalFiles"), c"addObject:", path)
+    put("editorSnapshot", snapshot)
+    let config = get(Native.cls(c"NSWorkspaceOpenConfiguration"), c"configuration")
+    let _ = Native.four(workspace(), Native.sel(c"openURLs:withApplicationAtURL:configuration:completionHandler:"), files, editor_url, config, block)
+}
+
+priv fn external_file(path: u64) -> bool needs { Native } {
+    path != 0 && send(ref_for("externalFiles"), c"containsObject:", path) != 0
+}
+
+// Check only files handed off to an editor. A new session rejects stale
+// decode/prefetch callbacks while retaining the Finder browsing order.
+@c_fn("pv_became_active")
+pub fn became_active(_delegate: u64, _cmd: u64, _note: u64) needs { Native, Video } {
+    let path = ref_for("path")
+    if !external_file(path) { return }
+    let now = trash_snapshot(path)
+    // An editor may briefly remove the original while replacing it. Keep
+    // the displayed image and retry on the next activation.
+    if now == 0 || send(ref_for("editorSnapshot"), c"isEqual:", now) != 0 { return }
+    let files = get(ref_for("files"), c"retain")
+    defer { let _ = get(files, c"release") }
+    let selected = get(path, c"retain")
+    defer { let _ = get(selected, c"release") }
+    start(selected, files)
+}

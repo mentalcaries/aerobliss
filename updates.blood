@@ -1,0 +1,210 @@
+namespace viewer
+
+const RELEASE_FEED: str = "https://api.github.com/repos/mentalcaries/aerobliss/releases?per_page=100"
+const RELEASE_PAGE: str = "https://github.com/mentalcaries/aerobliss/releases"
+const MAX_FEED_BYTES: u64 = 4194304
+
+priv fn update_due(now: f64, last: f64) -> bool {
+    last <= 0.0 || now < last || now - last >= 86400.0
+}
+
+test "launch checks respect elapsed time and clock rollback" {
+    assert update_due(123.0, 0.0)
+    assert !update_due(86499.0, 100.0)
+    assert update_due(86500.0, 100.0)
+    assert update_due(99.0, 100.0)
+}
+
+test "GitHub releases require a published installer and match the installed channel" {
+    provide { Native } {
+        let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+        defer { let _ = get(pool, c"drain") }
+        let feed = ns("""
+        [
+          {"tag_name":"v0.2.0-beta.10","draft":false,"prerelease":true,"assets":[{"name":"AeroBliss-0.2.0-beta.10.dmg","state":"uploaded"}]},
+          {"tag_name":"v0.2.0-beta.9","draft":false,"prerelease":true,"assets":[{"name":"AeroBliss-0.2.0-beta.9.dmg","state":"uploaded"}]},
+          {"tag_name":"v0.1.0","draft":false,"prerelease":false,"assets":[{"name":"AeroBliss-0.1.0.dmg","state":"uploaded"}]},
+          {"tag_name":"v0.3.0","draft":true,"prerelease":false,"assets":[{"name":"AeroBliss-0.3.0.dmg","state":"uploaded"}]},
+          {"tag_name":"v0.4.0","draft":false,"prerelease":false,"assets":[]}
+        ]
+        """)
+        let data = send(feed, c"dataUsingEncoding:", 4)
+        assert text_of(newest_release(data, "0.1.0-beta.1")) == "0.2.0-beta.10"
+        assert text_of(newest_release(data, "0.0.9")) == "0.1.0"
+        let current = newest_release(data, "0.1.0")
+        assert current != 0 && text_of(current).is_empty()
+        assert newest_release(send(ns("{}"), c"dataUsingEncoding:", 4), "0.1.0") == 0
+    }
+}
+
+priv fn release_version() -> str needs { Native } {
+    text_of(send(get(Native.cls(c"NSBundle"), c"mainBundle"), c"objectForInfoDictionaryKey:", ns("AeroBlissVersion")))
+}
+
+priv fn release_count(items: u64) -> u64 needs { Native } {
+    if send(items, c"isKindOfClass:", Native.cls(c"NSArray")) == 0 { return 0 }
+    get(items, c"count")
+}
+
+priv fn has_installer(row: u64, version: str) -> bool needs { Native } {
+    let assets = lookup(row, "assets")
+    let expected = "AeroBliss-$version.dmg"
+    for i in 0..release_count(assets) {
+        let asset = send(assets, c"objectAtIndex:", i)
+        if pref_string(asset, "name") == expected && pref_string(asset, "state") == "uploaded" { return true }
+    }
+    false
+}
+
+// Return nil for an invalid response and an empty string for no eligible DMG.
+// Reconstruct browser URLs from validated versions, never API-supplied links.
+priv fn newest_release(data: u64, current: str) -> u64 needs { Native } {
+    if data == 0 || get(data, c"length") > MAX_FEED_BYTES { return 0 }
+    let list = Native.three(Native.cls(c"NSJSONSerialization"), Native.sel(c"JSONObjectWithData:options:error:"), data, 0, 0)
+    if send(list, c"isKindOfClass:", Native.cls(c"NSArray")) == 0 { return 0 }
+    let installed = semver.Version.parse(current) ?? { return 0 }
+    let beta = installed.is_prerelease()
+    let best = installed
+    let result = ns("")
+    for i in 0..release_count(list) {
+        let row = pref_dict(send(list, c"objectAtIndex:", i))
+        let draft = lookup(row, "draft")
+        let pre = lookup(row, "prerelease")
+        if send(draft, c"isKindOfClass:", Native.cls(c"NSNumber")) == 0 ||
+            send(pre, c"isKindOfClass:", Native.cls(c"NSNumber")) == 0 { continue }
+        if get(draft, c"boolValue") != 0 || (!beta && get(pre, c"boolValue") != 0) { continue }
+        let tag = pref_string(row, "tag_name")
+        if !tag.starts_with("v") || tag.len() > 100 { continue }
+        let name = tag[1..tag.len()].clone()
+        let candidate = semver.Version.parse(name) ?? { continue }
+        if candidate.is_prerelease() && (!beta || !candidate.pre.as_str().starts_with("beta.")) { continue }
+        if candidate.cmp_precedence(best) is .Greater && has_installer(row, name) {
+            best = candidate
+            result = ns(name)
+        }
+    }
+    result
+}
+
+// NSURLSession delivers both callbacks on its private serial delegate queue.
+// Each ephemeral session is invalidated after one task, with no persistent
+// cookies, on-disk cache, login item or background download.
+@c_fn("pv_update_bytes")
+pub fn update_bytes(_receiver: u64, _cmd: u64, _session: u64, task: u64, chunk: u64) needs { Native } {
+    let buffer = Native.associated(task, Native.sel(c"pvUpdateBuffer"))
+    if get(buffer, c"length") + get(chunk, c"length") > MAX_FEED_BYTES {
+        let _ = get(task, c"cancel")
+        return
+    }
+    set(buffer, c"appendData:", chunk)
+}
+
+@c_fn("pv_update_done")
+pub fn update_done(receiver: u64, _cmd: u64, _session: u64, task: u64, error: u64) needs { Native } {
+    let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
+    defer { let _ = get(pool, c"drain") }
+    let response = get(task, c"response")
+    let result = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+    store(result, "task", task)
+    if error == 0 && send(response, c"isKindOfClass:", Native.cls(c"NSHTTPURLResponse")) != 0 &&
+        get(response, c"statusCode") == 200 && text_of(get(get(response, c"URL"), c"absoluteString")) == RELEASE_FEED {
+        let data = Native.associated(task, Native.sel(c"pvUpdateBuffer"))
+        store(result, "newest", newest_release(data, release_version()))
+    }
+    let _ = Native.three(receiver, Native.sel(c"performSelectorOnMainThread:withObject:waitUntilDone:"), Native.sel(c"updateResult:"), result, 0)
+}
+
+priv fn update_defaults() -> u64 needs { Native } {
+    get(Native.cls(c"NSUserDefaults"), c"standardUserDefaults")
+}
+
+priv fn start_update_check(manual: bool) needs { Native } {
+    let defaults = update_defaults()
+    if !manual {
+        if disabled("NoAutoUpdates") || ref_for("updateTask") != 0 { return }
+        let now = Native.number(get(Native.cls(c"NSDate"), c"date"), Native.sel(c"timeIntervalSince1970"))
+        let last = Native.number(lookup(defaults, "LastUpdateAttempt"), Native.sel(c"doubleValue"))
+        if !update_due(now, last) { return }
+        store(defaults, "LastUpdateAttempt", Native.double_box(Native.cls(c"NSNumber"), Native.sel(c"numberWithDouble:"), now))
+    }
+    if manual {
+        let _ = get(ref_for("updateTimer"), c"invalidate")
+        put("updateTimer", 0)
+        put("updateOffer", 0)
+        put("manualUpdate", boxed(1))
+        set(ref_for("updateMenu"), c"setTitle:", ns("Checking for Updates…"))
+        if ref_for("updateTask") != 0 { return }
+    }
+    let config = get(Native.cls(c"NSURLSessionConfiguration"), c"ephemeralSessionConfiguration")
+    Native.real(config, Native.sel(c"setTimeoutIntervalForRequest:"), 12.0)
+    Native.real(config, Native.sel(c"setTimeoutIntervalForResource:"), 20.0)
+    set(config, c"setHTTPCookieStorage:", 0)
+    set(config, c"setURLCredentialStorage:", 0)
+    set(config, c"setURLCache:", 0)
+    let session = Native.three(Native.cls(c"NSURLSession"), Native.sel(c"sessionWithConfiguration:delegate:delegateQueue:"), config, ref_for("target"), 0)
+    let url = send(Native.cls(c"NSURL"), c"URLWithString:", ns(RELEASE_FEED))
+    let request = send(Native.cls(c"NSMutableURLRequest"), c"requestWithURL:", url)
+    let _ = Native.two(request, Native.sel(c"setValue:forHTTPHeaderField:"), ns("AeroBliss"), ns("User-Agent"))
+    let task = send(session, c"dataTaskWithRequest:", request)
+    Native.associate(task, Native.sel(c"pvUpdateBuffer"), get(Native.cls(c"NSMutableData"), c"data"), 1)
+    put("updateTask", task)
+    let _ = get(task, c"resume")
+    let _ = get(session, c"finishTasksAndInvalidate")
+}
+
+priv fn offer_update(version: str) needs { Native } {
+    let alert = get(get(Native.cls(c"NSAlert"), c"new"), c"autorelease")
+    set(alert, c"setMessageText:", ns("AeroBliss $version is available"))
+    set(alert, c"setInformativeText:", ns("You’re using ${release_version()}. Download the new installer in your browser, then quit AeroBliss before replacing it."))
+    for title in ["Download Update", "Remind Me Later", "Skip This Version", "View Release Notes"] {
+        let _ = send(alert, c"addButtonWithTitle:", ns(title))
+    }
+    let answer = get(alert, c"runModal")
+    if answer == 1002 { store(update_defaults(), "SkippedRelease", ns(version)); return }
+    if answer != 1000 && answer != 1003 { return }
+    let link = if answer == 1000 { "$RELEASE_PAGE/download/v$version/AeroBliss-$version.dmg" } else { "$RELEASE_PAGE/tag/v$version" }
+    if send(workspace(), c"openURL:", send(Native.cls(c"NSURL"), c"URLWithString:", ns(link))) == 0 {
+        warning("Couldn’t open the GitHub release in your browser.")
+    }
+}
+
+priv fn update_tick() needs { Native, Video } {
+    put("updateTimer", 0)
+    if disabled("NoAutoUpdates") { put("updateOffer", 0); return }
+    let offer = ref_for("updateOffer")
+    if ref_for("pending") != 0 || ref_for("readyTimer") != 0 {
+        put("updateTimer", action_timer(2.0, false))
+        return
+    }
+    if offer == 0 { start_update_check(false); return }
+    let player = get(ref_for("video"), c"player")
+    if ref_for("timer") != 0 || (player != 0 && Video.rate(player, Native.sel(c"rate")) != 0.0) ||
+        get(ref_for("win"), c"styleMask") & 16384 != 0 || get(app(), c"isActive") == 0 ||
+        get(app(), c"modalWindow") != 0 || ref_for("welcome") != 0 || get(app(), c"keyWindow") != ref_for("win") {
+        // Only defer the local notification. Never repeat the network request.
+        put("updateTimer", action_timer(10.0, false))
+        return
+    }
+    let version = text_of(offer)
+    put("updateOffer", 0)
+    offer_update(version)
+}
+
+@c_fn("pv_update_result")
+pub fn update_result(_receiver: u64, _cmd: u64, result: u64) needs { Native } {
+    if lookup(result, "task") != ref_for("updateTask") { return }
+    let manual = ref_for("manualUpdate") != 0
+    put("updateTask", 0)
+    put("manualUpdate", 0)
+    set(ref_for("updateMenu"), c"setTitle:", ns("Check for Updates…"))
+    let newest = lookup(result, "newest")
+    if manual {
+        if newest == 0 { warning("Couldn’t check GitHub for updates. Please try again later.") }
+        else if text_of(newest).is_empty() { warning("No newer version of AeroBliss is available.") }
+        else { offer_update(text_of(newest)) }
+        return
+    }
+    if disabled("NoAutoUpdates") || text_of(newest).is_empty() || send(newest, c"isEqual:", lookup(update_defaults(), "SkippedRelease")) != 0 { return }
+    put("updateOffer", newest)
+    put("updateTimer", action_timer(1.0, false))
+}

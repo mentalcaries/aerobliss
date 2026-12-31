@@ -5,6 +5,8 @@ pub extern service DefaultsRuntime {
     @c_symbol("pv_defaults_close") fn close_ptr() -> std.ffi.CFn<u64>
     @c_symbol("pv_defaults_result") fn result_ptr() -> std.ffi.CFn<u64>
     @c_symbol("pv_defaults_completion") fn completion_ptr() -> std.ffi.CFn<u64>
+    @c_symbol("pv_editor_completion") fn editor_ptr() -> std.ffi.CFn<u64>
+    @c_symbol("pv_editor_error") fn editor_error_ptr() -> std.ffi.CFn<u64>
     fn symbol(handle: u64, name: std.ffi.CStr) -> u64 = "dlsym"
     fn data(cls: u64, sel: u64, @ptr words: [u64], length: u64) -> u64 = "objc_msgSend"
     fn copy_block(block: u64) -> u64 = "_Block_copy"
@@ -31,11 +33,11 @@ priv fn default_notice(title: str, info: str) needs { Native } {
 }
 
 // Capture-free Darwin global block. Its descriptor and literal are immutable.
-priv fn completion_data(descriptor: u64) -> u64 needs { Native, DefaultsRuntime } {
+priv fn completion_data(descriptor: u64, invoke: u64) -> u64 needs { Native, DefaultsRuntime } {
     let isa = DefaultsRuntime.symbol(std.u64.MAX - 1, c"_NSConcreteGlobalBlock")
     if isa == 0 { return 0 }
     // isa, BLOCK_IS_GLOBAL | reserved, invoke, descriptor (64-bit Darwin).
-    let words = [isa, 268435456, DefaultsRuntime.completion_ptr().raw(), get(descriptor, c"bytes")]
+    let words = [isa, 268435456, invoke, get(descriptor, c"bytes")]
     DefaultsRuntime.data(Native.cls(c"NSData"), Native.sel(c"dataWithBytes:length:"), words, 32)
 }
 
@@ -46,7 +48,7 @@ priv fn block_descriptor() -> u64 needs { Native, DefaultsRuntime } {
 test "default app completion survives a Darwin block copy without requesting changes" {
     provide { Native, DefaultsRuntime } {
         let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
-        let block = get(completion_data(block_descriptor()), c"bytes")
+        let block = get(completion_data(block_descriptor(), DefaultsRuntime.completion_ptr().raw()), c"bytes")
         assert block != 0
         let copied = DefaultsRuntime.copy_block(block)
         assert copied == block
@@ -58,7 +60,7 @@ test "default app completion survives a Darwin block copy without requesting cha
 priv fn install_defaults() -> bool needs { Native, DefaultsRuntime } {
     if ref_for("defaultsBlock") != 0 { return true }
     let descriptor = block_descriptor()
-    let block = completion_data(descriptor)
+    let block = completion_data(descriptor, DefaultsRuntime.completion_ptr().raw())
     if block == 0 { return false }
     let cls = Native.subclass(Native.cls(c"NSObject"), c"PVDefaultApps", 0)
     if cls == 0 { return false }

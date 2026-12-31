@@ -7,4 +7,5 @@ Package {
         symbols: ["*"]
         macos: Link { frameworks: ["Cocoa", "QuartzCore", "ImageIO", "CoreImage", "AVKit", "AVFoundation", "CoreGraphics", "CoreFoundation", "UniformTypeIdentifiers"] }
     }
+    deps: [Dep { name: "semver", source: .Blood }]
 }

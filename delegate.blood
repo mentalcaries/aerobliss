@@ -2,6 +2,7 @@ namespace viewer
 
 pub extern service DelegateRuntime {
     @c_symbol("pv_launched") fn launch_ptr() -> std.ffi.CFn<u64>
+    @c_symbol("pv_became_active") fn active_ptr() -> std.ffi.CFn<u64>
     fn add_close_method(cls: u64, sel: u64, imp: (u64, u64, u64) -> bool, types: std.ffi.CStr) -> bool = "class_addMethod"
     fn add_open_method(cls: u64, sel: u64, imp: (u64, u64, u64, u64) -> (), types: std.ffi.CStr) -> bool = "class_addMethod"
     fn is_file_url(url: u64, sel: u64) -> bool = "objc_msgSend"
@@ -31,6 +32,7 @@ pub fn install_delegate() needs { Native, DelegateRuntime } {
     let added = DelegateRuntime.add_open_method(cls, sel, delegate_open_urls, c"v@:@@")
     assert added
     assert Native.method(cls, Native.sel(c"applicationDidFinishLaunching:"), DelegateRuntime.launch_ptr().raw(), c"v@:@")
+    assert Native.method(cls, Native.sel(c"applicationDidBecomeActive:"), DelegateRuntime.active_ptr().raw(), c"v@:@")
     assert DelegateRuntime.add_close_method(cls, Native.sel(c"windowShouldClose:"), close_welcome, c"B@:@")
     assert DelegateRuntime.add_close_method(cls, Native.sel(c"applicationShouldTerminateAfterLastWindowClosed:"), terminate_on_close, c"B@:@")
     Native.register(cls)

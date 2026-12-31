@@ -28,6 +28,10 @@ If macOS reports malware, damage or a revoked signature, stop and report it. Lea
 
 ## Updating
 
+By default, AeroBliss checks GitHub when you launch it, at most once per day. Beta builds offer newer betas and stable releases; stable builds offer stable releases only. **Remind Me Later** waits for a future check. **Skip This Version** hides the current offer during automatic checks. **AeroBliss → Check for Updates…** checks immediately, including skipped versions, even if automatic checking is disabled in Settings.
+
+Choose **Download Update** to open the installer link in your browser, or **View Release Notes** for the release page and checksum.
+
 Quit the installed copy first. Open the new DMG, double-click AeroBliss and choose **Replace AeroBliss**. The installer keeps your preferences and moves the previous app to the Trash after launching its replacement. This beta imports viewing settings from the earlier Photo Viewer build on first launch. If you used that build as your default viewer, select the new app again in Settings. The installer never changes file associations.
 
 ## Testing the beta
