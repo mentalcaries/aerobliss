@@ -7,10 +7,10 @@
   <link rel="canonical" href="https://aerobliss.nauthstar.com/">
   <meta name="description" content="The simplicity of the classic Windows photo viewer, brought to macOS. Free and open source for Apple Silicon Macs.">
   <link rel="icon" href="assets/icon.png">
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=4">
   <script src="viewer.js?v=2" defer></script>
 </head>
-<body id="top">
+<body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
     <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
@@ -19,7 +19,6 @@
     <div class="sky">
       <header class="wrap">
         <a class="brand" href="./"><img src="assets/icon.png" alt="" width="48" height="48">AeroBliss</a>
-        <a href="https://github.com/mentalcaries/aerobliss">GitHub <svg aria-hidden="true"><use href="#arrow"/></svg></a>
       </header>
       <div class="hero wrap">
         <section class="intro">
@@ -27,7 +26,12 @@
           <p class="lead">A fast, simple photo and video viewer for Mac. Open a photo and use the arrow keys to browse the folder.</p>
           <a class="cta" href="https://github.com/mentalcaries/aerobliss/releases/download/v0.1.0-beta.1/AeroBliss-0.1.0-beta.1.dmg"><svg aria-hidden="true"><use href="#download"/></svg>Download for Mac</a>
           <p class="requirements">Free · Apple Silicon · macOS 15+</p>
-          <p class="release">Beta 1 · 15.5 MB · <a href="https://github.com/mentalcaries/aerobliss/releases/tag/v0.1.0-beta.1">Release notes</a> · <a href="https://github.com/mentalcaries/aerobliss/blob/v0.1.0-beta.1/docs/installation.md">Installation</a></p>
+          <p>Beta 1 · 15.5 MB</p>
+          <p class="release">
+            <a href="https://github.com/mentalcaries/aerobliss/releases/tag/v0.1.0-beta.1">Release notes</a> ·
+            <a href="https://github.com/mentalcaries/aerobliss/blob/v0.1.0-beta.1/docs/installation.md">Installation</a> ·
+            <a href="https://github.com/mentalcaries/aerobliss"><img src="assets/github.png" alt="" width="16" height="16">GitHub</a>
+          </p>
         </section>
         <section class="viewer" aria-label="Interactive photo viewer" aria-roledescription="carousel">
           <div class="titlebar">
@@ -85,8 +89,7 @@
       </picture>
       nauthstar studios
     </a>
-    <span class="copyright">© <span id="year"></span> nauthstar studios</span>
-    <a href="#top">Back to top ↑</a>
+    <span class="copyright">© <span id="year"></span> <span>nauthstar studios</span></span>
   </footer>
 </body>
 </html>

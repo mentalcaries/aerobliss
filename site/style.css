@@ -78,6 +78,9 @@ h1 { font-size: clamp(66px, 6.95vw, 100px); letter-spacing: -.055em; line-height
 .cta svg { font-size: 22px }
 .cta:hover { background: #0055c6 }
 .requirements { margin: 16px 0 3px }
+.release { margin-top: 8px }
+.release a { display: inline-block; line-height: 26px }
+.release img { vertical-align: -3px; margin-right: 5px }
 .viewer {
   position: relative;
   isolation: isolate;
@@ -259,9 +262,15 @@ footer a:hover { text-decoration: underline; text-underline-offset: 4px }
   white-space: nowrap;
 }
 .studio img { display: block; width: 102px; height: auto }
-.copyright { font: 12px "IBM Plex Mono", monospace; text-transform: uppercase }
-@media (max-width: 1100px) {
-  .copyright { display: none }
+.copyright {
+  margin-left: auto;
+  text-align: right;
+  font: 12px/1.5 "IBM Plex Mono", monospace;
+  text-transform: uppercase;
+}
+@media (max-width: 440px) {
+  .copyright { font-size: 10px }
+  .copyright span:last-child { display: block }
 }
 @media (max-width: 1050px) {
   .studio { gap: 9px; font-size: 20px }
