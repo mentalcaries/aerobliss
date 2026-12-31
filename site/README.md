@@ -6,9 +6,9 @@ Only `index.html`, `404.html`, `style.css`, `viewer.js` and the images in `asset
 
 ## Releases
 
-The **Download for Mac** button links to `AeroBliss-0.1.0-beta.1.dmg` on the [Beta 1 release](https://github.com/mentalcaries/aerobliss/releases/tag/v0.1.0-beta.1). GitHub hosts the DMG and `SHA256SUMS.txt`. The installation link uses the same tag.
+The **Download for Mac** button links to `AeroBliss-0.1.0-beta.2.dmg` on the [Beta 2 release](https://github.com/mentalcaries/aerobliss/releases/tag/v0.1.0-beta.2). GitHub hosts the DMG and `SHA256SUMS.txt`. The installation link uses the same tag.
 
-For the next release, check the public assets signed out and compare the DMG with the maintainer's checksum. Update all three tagged links, the version and file size in `index.html`. Test the gallery, keyboard navigation and download at desktop and phone widths. After pushing, verify the Cloudflare build and the live page, including the linked DMG.
+For the next release, check the public assets signed out and compare the DMG with the maintainer's checksum. Update all three tagged links, the version and installation guidance in `index.html`. Test the gallery, keyboard navigation and download at desktop and phone widths. After pushing, verify the Cloudflare build and the live page, including the linked DMG.
 
 ## Assets
 

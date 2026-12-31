@@ -31,7 +31,7 @@ svg {
   position: absolute;
   inset: 34% 0 0;
   background: url(assets/castara.webp) center 40% / cover;
-  mask-image: linear-gradient(transparent, #0001 26%, #0003 58%, black 92%);
+  mask-image: linear-gradient(transparent, #0001 26%, #0003 71%, black 96%);
   z-index: -1;
 }
 header, header a, footer, .cta, .titlebar, .eras {
@@ -78,9 +78,11 @@ h1 { font-size: clamp(66px, 6.95vw, 100px); letter-spacing: -.055em; line-height
 .cta svg { font-size: 22px }
 .cta:hover { background: #0055c6 }
 .requirements { margin: 16px 0 3px }
-.release { margin-top: 8px }
 .release a { display: inline-block; line-height: 26px }
 .release img { vertical-align: -3px; margin-right: 5px }
+.install { margin-top: 16px; max-width: 440px; font-weight: 400 }
+.install p + p { margin-top: 8px }
+.install strong { font-weight: 600 }
 .viewer {
   position: relative;
   isolation: isolate;
@@ -282,11 +284,12 @@ footer a:hover { text-decoration: underline; text-underline-offset: 4px }
 @media (max-width: 850px) {
   .hero { grid-template-columns: 1fr; gap: 36px; padding-block: 32px 80px }
   .intro { text-align: center }
+  .install { margin-inline: auto; text-wrap: pretty }
   h1 { font-size: clamp(52px, 13vw, 78px) }
   .lead { margin: 16px auto 24px; font-size: 19px; max-width: 22em }
   .cta { margin-inline: auto; font-size: 17px }
   .viewer { width: min(100%, 590px); margin: auto }
-  .sky::before { top: 45%; mask-image: linear-gradient(transparent, black 70%) }
+  .sky::before { top: 58%; mask-image: linear-gradient(transparent, black 70%) }
   .story { padding-block: 48px }
 }
 @media (max-width: 699px) {
