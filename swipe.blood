@@ -1,0 +1,142 @@
+namespace viewer
+
+// Use AppKit's phased, precise scroll stream. Deltas already reflect the
+// system scrolling direction. Wheel ticks and momentum cannot start a swipe.
+priv fn swipe_fits(size: Size, viewport: Size, scale: f64) -> bool {
+    size.w * scale <= viewport.w + 1.0 && size.h * scale <= viewport.h + 1.0
+}
+
+priv fn swipe_surface() -> u64 needs { Native } {
+    if ref_for("visibleVideo") != 0 { return ref_for("visibleVideo") }
+    let scroll = ref_for("scroll")
+    let image = get(ref_for("image"), c"image")
+    if image == 0 { return scroll }
+    let size = Native.size(image, Native.sel(c"size"))
+    let viewport = Native.size(scroll, Native.sel(c"contentSize"))
+    let scale = Native.number(scroll, Native.sel(c"magnification"))
+    if swipe_fits(size, viewport, scale) { scroll } else { 0 }
+}
+
+priv fn over_view(point: Size, view: u64) -> bool needs { Native } {
+    if view == 0 || get(view, c"isHidden") != 0 { return false }
+    let r = Native.bounds(view, Native.sel(c"frame"))
+    point.w >= r.x && point.w < r.x + r.w && point.h >= r.y && point.h < r.y + r.h
+}
+
+// Leave the actual view frame, scroll origin and zoom untouched.
+priv fn swipe_motion(view: u64, from: f64, to: f64, hold: bool) needs { Native } {
+    let layer = get(view, c"layer")
+    if layer == 0 { return }
+    if reduce_motion() || disabled("NoFade") {
+        set(layer, c"removeAnimationForKey:", ns("browseSwipe"))
+        return
+    }
+    let animation = send(Native.cls(c"CABasicAnimation"), c"animationWithKeyPath:", ns("transform.translation.x"))
+    set(animation, c"setFromValue:", toolbar_value(from))
+    set(animation, c"setToValue:", toolbar_value(to))
+    Native.real(animation, Native.sel(c"setDuration:"), if hold { 1.0 } else { 0.15 })
+    if hold {
+        set(animation, c"setRemovedOnCompletion:", 0)
+        set(animation, c"setFillMode:", ns("forwards"))
+    }
+    set(animation, c"setTimingFunction:", send(Native.cls(c"CAMediaTimingFunction"), c"functionWithName:", ns("easeOut")))
+    let _ = Native.two(layer, Native.sel(c"addAnimation:forKey:"), animation, ns("browseSwipe"))
+}
+
+priv fn swipe_offset(x: f64) -> f64 {
+    72.0 * x / (96.0 + std.num.max(x, -x))
+}
+
+priv fn cancel_swipe() needs { Native } {
+    let view = ref_for("swipeView")
+    if view == 0 { return }
+    let offset = swipe_offset(Native.number(ref_for("swipeX"), Native.sel(c"doubleValue")))
+    if offset != 0.0 { swipe_motion(view, offset, 0.0, false) }
+    else { set(get(view, c"layer"), c"removeAnimationForKey:", ns("browseSwipe")) }
+    for key in ["swipeView", "swipeX", "swipeY"] { put(key, 0) }
+}
+
+@c_fn("pv_swipe_resign")
+pub fn swipe_resign(_target: u64, _cmd: u64, _note: u64) needs { Native } {
+    cancel_swipe()
+}
+
+priv fn swipe_step(view: u64, phase: u64, dx: f64, dy: f64) -> bool needs { Native, Video } {
+    if phase & 1 != 0 {
+        cancel_swipe()
+        if view == 0 { return false }
+        put("swipeView", view)
+    }
+    if ref_for("swipeView") == 0 { return false }
+    if phase & 16 != 0 || view != ref_for("swipeView") {
+        cancel_swipe()
+        return false
+    }
+    let x = Native.number(ref_for("swipeX"), Native.sel(c"doubleValue")) + dx
+    let y = Native.number(ref_for("swipeY"), Native.sel(c"doubleValue")) + dy
+    let distance = std.num.max(x, -x)
+    let vertical = std.num.max(y, -y)
+    if vertical > 6.0 && vertical >= distance {
+        cancel_swipe()
+        return false
+    }
+    if phase & 8 != 0 {
+        cancel_swipe()
+        if distance >= 48.0 && distance > vertical * 1.5 {
+            let previous = get(ref_for("path"), c"retain")
+            defer { let _ = get(previous, c"release") }
+            advance(if x < 0.0 { 2 } else { 1 }, false)
+            if send(previous, c"isEqual:", ref_for("path")) == 0 {
+                let entry = toolbar_value(if x < 0.0 { 48.0 } else { -48.0 })
+                if ref_for("pending") != 0 || ref_for("readyTimer") != 0 { put("swipeEntry", entry) }
+                else { swipe_motion(swipe_surface(), Native.number(entry, Native.sel(c"doubleValue")), 0.0, false) }
+            }
+        }
+        return true
+    }
+    put("swipeX", toolbar_value(x))
+    put("swipeY", toolbar_value(y))
+    let offset = swipe_offset(x)
+    swipe_motion(view, offset, offset, true)
+    true
+}
+
+priv fn swipe_stream(phase: u64, momentum: u64, precise: bool) -> bool {
+    phase & 31 != 0 && momentum == 0 && precise
+}
+
+priv fn browse_swipe(event: u64) -> bool needs { Native, Video } {
+    if get(event, c"type") != 22 { return false }
+    let phase = get(event, c"phase")
+    if !swipe_stream(phase, get(event, c"momentumPhase"), get(event, c"hasPreciseScrollingDeltas") != 0) { return false }
+    let win = ref_for("win")
+    if win == 0 || get(event, c"window") != win || get(app(), c"keyWindow") != win ||
+        get(app(), c"modalWindow") != 0 || get(win, c"attachedSheet") != 0 ||
+        get(event, c"modifierFlags") & 0x1e0000 != 0 || get(ref_for("files"), c"count") < 2 ||
+        ref_for("path") == 0 || ref_for("quitting") != 0 {
+        cancel_swipe()
+        return false
+    }
+    let view = swipe_surface()
+    if phase & 1 != 0 {
+        let point = Native.size(event, Native.sel(c"locationInWindow"))
+        if !over_view(point, view) || over_view(point, ref_for("photoStrip")) ||
+            over_view(point, ref_for("transport")) || over_view(point, ref_for("caption")) {
+            cancel_swipe()
+            return false
+        }
+    }
+    swipe_step(view, phase, Native.number(event, Native.sel(c"scrollingDeltaX")), Native.number(event, Native.sel(c"scrollingDeltaY")))
+}
+
+test "swipe ignores wheels and momentum and yields to zoomed panning" {
+    assert !swipe_stream(0, 0, true)
+    assert !swipe_stream(32, 0, true)
+    assert !swipe_stream(1, 0, false)
+    assert !swipe_stream(4, 4, true)
+    for phase in [1u64, 4, 8, 16] { assert swipe_stream(phase, 0, true) }
+    let viewport = Size { w: 900.0, h: 600.0 }
+    assert swipe_fits(Size { w: 1800.0, h: 1200.0 }, viewport, 0.5)
+    assert !swipe_fits(Size { w: 1800.0, h: 600.0 }, viewport, 1.0)
+    assert !swipe_fits(Size { w: 600.0, h: 1200.0 }, viewport, 1.0)
+}

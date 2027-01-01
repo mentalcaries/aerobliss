@@ -34,6 +34,7 @@ pub extern service Native {
     fn register(cls: u64) = "objc_registerClassPair"
     fn method(cls: u64, s: u64, imp: u64, types: std.ffi.CStr) -> bool = "class_addMethod"
     @c_symbol("pv_action") fn action_ptr() -> std.ffi.CFn<u64>
+    @c_symbol("pv_swipe_resign") fn swipe_resign_ptr() -> std.ffi.CFn<u64>
     @c_symbol("pv_task") fn task_ptr() -> std.ffi.CFn<u64>
     @c_symbol("pv_done") fn done_ptr() -> std.ffi.CFn<u64>
     @c_symbol("pv_update_bytes") fn update_bytes_ptr() -> std.ffi.CFn<u64>

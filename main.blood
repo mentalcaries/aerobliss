@@ -34,8 +34,8 @@ priv fn route_space(event: u64, win: u64) -> bool needs { Native } {
 }
 
 @c_fn("pv_send_event")
-pub fn viewer_event(receiver: u64, selector: u64, event: u64) needs { Native, ApplicationRuntime } {
-    if playback_key(event) { return }
+pub fn viewer_event(receiver: u64, selector: u64, event: u64) needs { Native, ApplicationRuntime, Video } {
+    if playback_key(event) || browse_swipe(event) { return }
     ApplicationRuntime.forward(ZoomSuper { receiver, superclass: Native.cls(c"NSApplication") }, selector, event)
 }
 
@@ -53,6 +53,7 @@ priv fn controller() -> u64 needs { Native } {
     assert Native.method(cls, Native.sel(c"viewerAction:"), Native.action_ptr().raw(), c"v@:@")
     assert Native.method(cls, Native.sel(c"viewerLayout:"), Native.viewer_layout_ptr().raw(), c"v@:@")
     assert Native.method(cls, Native.sel(c"windowDidUpdate:"), Native.align_lights_ptr().raw(), c"v@:@")
+    assert Native.method(cls, Native.sel(c"windowDidResignKey:"), Native.swipe_resign_ptr().raw(), c"v@:@")
     for selector in [c"toolbarDefaultItemIdentifiers:", c"toolbarAllowedItemIdentifiers:", c"toolbarSelectableItemIdentifiers:"] {
         assert Native.method(cls, Native.sel(selector), Native.settings_ids_ptr().raw(), c"@@:@")
     }

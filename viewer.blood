@@ -80,6 +80,10 @@ priv fn display(request: u64) needs { Native } {
 }
 
 priv fn reveal(next: u64, movie: bool, can_fade: bool) needs { Native } {
+    if ref_for("swipeEntry") != 0 {
+        swipe_motion(next, Native.number(ref_for("swipeEntry"), Native.sel(c"doubleValue")), 0.0, false)
+        put("swipeEntry", 0)
+    }
     let now = Native.now()
     let interval = now - Native.number(ref_for("lastFrame"), Native.sel(c"doubleValue"))
     put("lastFrame", Native.double_box(Native.cls(c"NSNumber"), Native.sel(c"numberWithDouble:"), now))
@@ -156,6 +160,8 @@ pub fn complete(_target: u64, _cmd: u64, req: u64) needs { Native } {
 }
 
 priv fn show(path: u64) needs { Native, Video } {
+    cancel_swipe()
+    put("swipeEntry", 0)
     flush_turn()
     reset_zoom_ui()
     cancel_turn()
@@ -232,6 +238,8 @@ priv fn slide(stop: bool) needs { Native } {
 }
 
 pub fn empty_view() needs { Native } {
+    cancel_swipe()
+    put("swipeEntry", 0)
     flush_turn()
     controls_opacity(false)
     let _ = get(ref_for("controlsTimer"), c"invalidate")
