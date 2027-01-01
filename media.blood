@@ -101,9 +101,9 @@ pub fn schedule(queue: str, path: u64) needs { Native } {
     store(req, "kind", ns(queue))
     store(req, "session", ref_for("session"))
     if queue == "load" {
-        store(req, "bytes", ref_for("turnBytes"))
         put("pending", req)
     }
+    if queue == "prefetch" { store(req, "epoch", ref_for("editEpoch")) }
     if queue == "refine" {
         let photo = ref_for("displayed")
         store(req, "bytes", lookup(photo, "bytes"))
@@ -111,16 +111,30 @@ pub fn schedule(queue: str, path: u64) needs { Native } {
         store(req, "owner", photo)
         put("refinement", req)
     }
+    enqueue_request(queue, req)
+}
+
+priv fn enqueue_request(queue: str, req: u64) needs { Native } {
     let op = Native.three(get(Native.cls(c"NSInvocationOperation"), c"alloc"), Native.sel(c"initWithTarget:selector:object:"), ref_for("target"), Native.sel(c"viewerTask:"), req)
     set(ref_for(queue), c"addOperation:", op)
     let _ = get(op, c"release")
 }
 
 @c_fn("pv_task")
-pub fn work(target: u64, _cmd: u64, req: u64) needs { Native, Lanczos } {
+pub fn work(target: u64, _cmd: u64, req: u64) needs { Native, Lanczos, Rotation } {
     let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
     let path = lookup(req, "path")
-    if text_of(lookup(req, "kind")) == "scan" {
+    if text_of(lookup(req, "kind")) == "save" {
+        save_rotation(req)
+        // AppKit runs a modal loop while waiting for NSTerminateLater.
+        let modes = get(Native.cls(c"NSMutableArray"), c"array")
+        for mode in ["NSDefaultRunLoopMode", "NSModalPanelRunLoopMode", "NSRunLoopCommonModes"] {
+            set(modes, c"addObject:", ns(mode))
+        }
+        let _ = Native.four(target, Native.sel(c"performSelectorOnMainThread:withObject:waitUntilDone:modes:"), Native.sel(c"viewerDone:"), req, 0, modes)
+        let _ = get(pool, c"drain")
+        return
+    } else if text_of(lookup(req, "kind")) == "scan" {
         store(req, "files", folder_files(text_of(path)))
     } else {
         store(req, "image", decode(path, req))
@@ -139,7 +153,7 @@ priv fn cancel_refinement() needs { Native } {
 // zoom, panning, rotation data, or the bytes used for file identity checks.
 priv fn refine_for_zoom() needs { Native } {
     let photo = ref_for("displayed")
-    if lookup(photo, "bytes") == 0 { return }
+    if lookup(photo, "bytes") == 0 || pending_edit(lookup(photo, "path")) != 0 { return }
     let edge = get(lookup(photo, "longEdge"), c"unsignedLongLongValue")
     let preview = get(lookup(photo, "previewEdge"), c"unsignedLongLongValue")
     let scale = Native.number(ref_for("scroll"), Native.sel(c"magnification"))

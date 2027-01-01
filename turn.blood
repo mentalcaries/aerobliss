@@ -104,22 +104,24 @@ pub struct TurnTransform {
     m: f64, n: f64, o: f64, p: f64
 }
 
-priv fn reload_turn(path: u64, bytes: u64, clockwise: bool) needs { Native } {
-    reset_zoom_ui()
-    // Invalidate pre-save loads and prefetches without losing folder navigation.
-    put("session", get(get(Native.cls(c"NSObject"), c"new"), c"autorelease"))
-    for key in ["load", "prefetch", "scan"] {
-        let _ = get(ref_for(key), c"cancelAllOperations")
-    }
-    cancel_refinement()
-    set(ref_for("cache"), c"removeObjectForKey:", path)
-    put("displayed", 0)
-    put("turnBytes", bytes)
-    let pending = Native.number(ref_for("turnAngle"), Native.sel(c"doubleValue"))
-    let delta = if clockwise { QUARTER_TURN } else { -QUARTER_TURN }
-    put("turnAngle", toolbar_value(pending + delta))
-    schedule("load", path)
-    if ref_for("files") == 0 { schedule("scan", path) }
+// Transform the already decoded bitmap. Never read or encode the file here.
+priv fn turn_bitmap(base: u64, turns: u64) -> u64 needs { Native, Lanczos } {
+    let rep = get(get(base, c"representations"), c"firstObject")
+    if send(rep, c"respondsToSelector:", Native.sel(c"CGImage")) == 0 { return 0 }
+    let cg = get(rep, c"CGImage")
+    if cg == 0 { return 0 }
+    if turns == 0 { return bitmap_image(cg) }
+    let ctx = lanczos_context()
+    if ctx == 0 { return 0 }
+    let input = send(Native.cls(c"CIImage"), c"imageWithCGImage:", cg)
+    let orientation = match turns { 1 => 6u64, 2 => 3, _ => 8 }
+    let result = send(input, c"imageByApplyingOrientation:", orientation)
+    if result == 0 { return 0 }
+    let bounds = Native.bounds(result, Native.sel(c"extent"))
+    let rotated = render_bitmap(ctx, cg, result, bounds, true)
+    if rotated == 0 { return 0 }
+    defer Native.release(rotated)
+    bitmap_image(rotated)
 }
 
 priv fn finish_turn() needs { Native } {
@@ -135,7 +137,6 @@ priv fn finish_turn() needs { Native } {
 
 priv fn cancel_turn() needs { Native } {
     finish_turn()
-    put("turnBytes", 0)
     put("turnAngle", 0)
 }
 

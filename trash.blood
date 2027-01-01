@@ -136,7 +136,7 @@ pub fn trash_current() needs { Native, Trash, Video } {
 }
 
 priv fn remember_trash(path: u64, source: u64, snapshot: u64, directory: u64) needs { Native } {
-    for key in ["original", "saved", "savedPath"] { put(key, 0) }
+    put("undoTurn", 0)
     put("trashOriginal", path)
     put("trashParent", if source == 0 { 0 } else { directory })
     put("trashSnapshot", if source == 0 { 0 } else { snapshot })

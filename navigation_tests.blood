@@ -23,7 +23,7 @@ test "folder sorts numeric names and ignores hidden files and directories" {
 }
 
 test "AppKit right arrow reaches the viewer and updates selection" {
-    provide { Native, Events, ZoomRuntime, LandingRuntime, Video } {
+    provide { Native, Events, ZoomRuntime, LandingRuntime, Video, Lanczos, std.sys.Host } {
         let pool = get(Native.cls(c"NSAutoreleasePool"), c"new")
         defer { let _ = get(pool, c"drain") }
         let _ = app()
@@ -239,5 +239,86 @@ test "AppKit right arrow reaches the viewer and updates selection" {
         became_active(0, 0, 0)
         assert ref_for("session") != original && ref_for("files") == files
         assert ref_for("pending") != 0
+
+        // Exercise the production timer, worker and completion callback with
+        // a suspended save queue standing in for a slow network volume.
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let name = temp.join("rotate.jpg")?
+        let data = std.sys.Fs.read("art/castara.jpeg")?
+        std.sys.Fs.write(name, data)?
+        let path = ns(name)
+        let queue = get(Native.cls(c"NSOperationQueue"), c"new")
+        defer { put("save", 0); let _ = get(queue, c"release") }
+        put("save", queue)
+        set(queue, c"setSuspended:", 1)
+        start(path, send(Native.cls(c"NSArray"), c"arrayWithObject:", path))
+        let req = ref_for("pending")
+        let bitmap = decode(path, req)
+        assert bitmap != 0
+        store(req, "image", bitmap)
+        store(req, "previewEdge", lookup(req, "longEdge"))
+        put("pending", 0)
+        display(req)
+        stop_fade()
+        let before = Native.size(bitmap, Native.sel(c"size"))
+        rotate_current(9)
+        let after = Native.size(get(ref_for("image"), c"image"), Native.sel(c"size"))
+        assert before.w == after.h && before.h == after.w
+        assert ref_for("saveTimer") != 0 && get(queue, c"operationCount") == 0
+        for _ in 0..3 { rotate_current(9) }
+        assert ref_for("saveTimer") == 0 && pending_edit(path) == 0
+        assert std.sys.Fs.read(name)? == data
+        rotate_current(8)
+        rotate_current(18)
+        assert pending_edit(path) == 0 && get(queue, c"operationCount") == 0
+        rotate_current(9)
+        rotate_current(9)
+        let until = Native.double_box(Native.cls(c"NSDate"), Native.sel(c"dateWithTimeIntervalSinceNow:"), 0.9)
+        set(get(Native.cls(c"NSRunLoop"), c"currentRunLoop"), c"runUntilDate:", until)
+        assert turns_of(ref_for("writing"), "goal") == 2
+        assert get(queue, c"operationCount") == 1
+        assert std.sys.Fs.read(name)? == data
+        rotate_current(9)
+        show(ns("/elsewhere.jpg"))
+        assert ref_for("waitingTurn") == 0 && get(queue, c"operationCount") == 1
+        show(path)
+        assert ref_for("displayed") == lookup(pending_edit(path), "photo")
+        set(queue, c"setSuspended:", 0)
+        wait_for_save()
+        assert turns_of(ref_for("undoTurn"), "disk") == 3
+        assert std.sys.Fs.read(name)? != data
+        rotate_current(18)
+        flush_turn()
+        wait_for_save()
+        let disk = Native.source(read_data(path), 0)
+        assert disk != 0
+        defer Native.release(disk)
+        let props = Native.properties(disk, 0, 0)
+        assert props != 0
+        defer Native.release(props)
+        assert turns_of(props, "Orientation") == 3
+        rotate_current(8)
+        set(queue, c"setSuspended:", 1)
+        assert should_quit(0, 0, 0) == 2
+        assert ref_for("saveTimer") == 0 && ref_for("writing") != 0
+        // The test process has no NSApplication termination loop to reply to.
+        put("quitting", 0)
+        set(queue, c"setSuspended:", 0)
+        wait_for_save()
+        rotate_current(18)
+        flush_turn()
+        wait_for_save()
+        assert send(read_data(path), c"isEqualToData:", lookup(ref_for("displayed"), "bytes")) != 0
+        assert should_quit(0, 0, 0) == 1
     }
+}
+
+priv fn wait_for_save() needs { Native } {
+    let deadline = Native.now() + 5.0
+    while ref_for("writing") != 0 && Native.now() < deadline {
+        let date = Native.double_box(Native.cls(c"NSDate"), Native.sel(c"dateWithTimeIntervalSinceNow:"), 0.01)
+        set(get(Native.cls(c"NSRunLoop"), c"currentRunLoop"), c"runUntilDate:", date)
+    }
+    assert ref_for("writing") == 0
 }

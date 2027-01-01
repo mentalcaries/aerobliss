@@ -54,7 +54,7 @@ priv fn display(request: u64) needs { Native } {
     let _ = get(txn, c"begin")
     defer { let _ = get(txn, c"commit") }
     set(txn, c"setDisableActions:", 1)
-    let turning = ref_for("turnBytes") != 0
+    let turning = ref_for("turnAngle") != 0
     let turn = if turning { capture_turn(old) } else { no_turn() }
     cancel_turn()
     stop_fade()
@@ -116,18 +116,19 @@ priv fn neighbors() needs { Native } {
     if count < 2 { return }
     for idx in [(i + 1) % count, (i + count - 1) % count] {
         let p = send(files, c"objectAtIndex:", idx)
-        if !is_movie(text_of(p)) && !external_file(p) && send(ref_for("cache"), c"objectForKey:", p) == 0 { schedule("prefetch", p) }
+        if !is_movie(text_of(p)) && !external_file(p) && pending_edit(p) == 0 && send(ref_for("cache"), c"objectForKey:", p) == 0 { schedule("prefetch", p) }
         if count == 2 { break }
     }
 }
 
 @c_fn("pv_done")
 pub fn complete(_target: u64, _cmd: u64, req: u64) needs { Native } {
+    if text_of(lookup(req, "kind")) == "save" { finish_save(req); return }
     if lookup(req, "session") != ref_for("session") { return }
     let path = lookup(req, "path")
     let kind = text_of(lookup(req, "kind"))
     if kind == "refine" { finish_refinement(req); return }
-    if kind == "prefetch" && send(ref_for("cache"), c"objectForKey:", path) != 0 { return }
+    if kind == "prefetch" && (lookup(req, "epoch") != ref_for("editEpoch") || pending_edit(path) != 0 || send(ref_for("cache"), c"objectForKey:", path) != 0) { return }
     if kind == "load" {
         if req != ref_for("pending") { return }
         put("pending", 0)
@@ -155,6 +156,7 @@ pub fn complete(_target: u64, _cmd: u64, req: u64) needs { Native } {
 }
 
 priv fn show(path: u64) needs { Native, Video } {
+    flush_turn()
     reset_zoom_ui()
     cancel_turn()
     let win = ref_for("win")
@@ -175,7 +177,7 @@ priv fn show(path: u64) needs { Native, Video } {
     if ref_for("timer") == 0 { show_controls() }
     external_controls(path)
     let external = external_file(path)
-    put("editorSnapshot", if external { trash_snapshot(path) } else { 0 })
+    put("editorSnapshot", if external && pending_edit(path) == 0 { trash_snapshot(path) } else { 0 })
     let editable = flag(raw_type(text_of(path)).is_empty())
     for tag in [8u64, 9, 22] {
         set(ref_for("editButton$tag"), c"setEnabled:", editable)
@@ -193,7 +195,8 @@ priv fn show(path: u64) needs { Native, Video } {
         if leaving_video {
             slide(true)
         }
-        let cached = if external { 0 } else { send(ref_for("cache"), c"objectForKey:", path) }
+        let pending = pending_edit(path)
+        let cached = if pending != 0 { lookup(pending, "photo") } else if external { 0 } else { send(ref_for("cache"), c"objectForKey:", path) }
         if cached != 0 { display(cached) } else { schedule("load", path) }
     }
     neighbors()
@@ -229,6 +232,7 @@ priv fn slide(stop: bool) needs { Native } {
 }
 
 pub fn empty_view() needs { Native } {
+    flush_turn()
     controls_opacity(false)
     let _ = get(ref_for("controlsTimer"), c"invalidate")
     put("controlsTimer", 0)
@@ -284,7 +288,7 @@ priv fn advance(tag: u64, auto: bool) needs { Native, Video } {
 }
 
 @c_fn("pv_action")
-pub fn action(_target: u64, _cmd: u64, sender: u64) needs { Native, Video, Rotation, Trash, ZoomRuntime, DefaultsRuntime } {
+pub fn action(_target: u64, _cmd: u64, sender: u64) needs { Native, Video, Lanczos, Trash, ZoomRuntime, DefaultsRuntime } {
     if sender == 0 { start(ref_for("incoming"), 0); return }
     if sender == ref_for("updateTimer") { update_tick(); return }
     if sender == ref_for("controlsTimer") { controls_timeout(); return }
@@ -300,6 +304,7 @@ pub fn action(_target: u64, _cmd: u64, sender: u64) needs { Native, Video, Rotat
     if sender == ref_for("zoomTimer") { zoom_tick(); return }
     if sender == ref_for("zoomHintTimer") { hide_zoom_hint(); return }
     if sender == ref_for("turnTimer") { finish_turn(); return }
+    if sender == ref_for("saveTimer") { flush_turn(); return }
     if sender == ref_for("readyTimer") { check_video(); return }
     if sender == ref_for("fadeTimer") { release_spare(); return }
     if sender == ref_for("timer") { advance(2, true); return }
@@ -309,6 +314,11 @@ pub fn action(_target: u64, _cmd: u64, sender: u64) needs { Native, Video, Rotat
         send(sender, c"isKindOfClass:", Native.cls(c"NSMenuItem")) != 0 &&
         tag != 11 && tag != 12 && tag != 16 && tag != 17 && tag != 30 && tag != 34 { return }
     if interrupt_edit(tag) { return }
+    if (tag == 22 || tag == 35) && pending_edit(ref_for("path")) != 0 {
+        flush_turn()
+        warning("This photo is still saving. Try again when the rotation has finished saving.")
+        return
+    }
     let win = ref_for("win")
     match tag {
         1 | 2 | 14 | 15 => advance(tag, false)

@@ -50,8 +50,8 @@ priv fn property_number(properties: u64, name: std.ffi.CStr, default: i64) -> i6
 // returns a retained CFMutableDataRef (as u64); the caller owns one CFRelease.
 // Returns 0 on failure, including unsupported or multi-image formats.
 // The source data is never mutated and no filesystem operations are performed.
-pub fn rotated_data(input: u64, clockwise: bool) -> u64 needs { Rotation } {
-    if input == 0 { return 0 }
+priv fn oriented_data(input: u64, turns: u64) -> u64 needs { Rotation } {
+    if input == 0 || turns == 0 || turns > 3 { return 0 }
     let source = Rotation.source(input, 0)
     if source == 0 { return 0 }
     defer Rotation.release(source)
@@ -65,7 +65,8 @@ pub fn rotated_data(input: u64, clockwise: bool) -> u64 needs { Rotation } {
     let width = property_number(props, c"PixelWidth", 0)
     let height = property_number(props, c"PixelHeight", 0)
     if width <= 0 || height <= 0 { return 0 }
-    let next = next_orientation(orientation, clockwise)
+    let next = next_orientation(orientation, true)
+    for _ in 1..turns { next = next_orientation(next.to_i64(), true) }
     if next == 0 { return 0 }
 
     // The options dictionary has null callbacks, so use the actual exported

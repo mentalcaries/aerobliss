@@ -160,7 +160,7 @@ pub fn main() {
         let target = controller()
         put("target", target)
         set(win, c"setDelegate:", target)
-        for key in ["scan", "load", "prefetch", "refine"] {
+        for key in ["scan", "load", "prefetch", "refine", "save"] {
             let queue = get(Native.cls(c"NSOperationQueue"), c"new")
             set(queue, c"setMaxConcurrentOperationCount:", 1)
             put(key, queue)

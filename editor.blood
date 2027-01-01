@@ -78,7 +78,7 @@ priv fn external_file(path: u64) -> bool needs { Native } {
 @c_fn("pv_became_active")
 pub fn became_active(_delegate: u64, _cmd: u64, _note: u64) needs { Native, Video } {
     let path = ref_for("path")
-    if !external_file(path) { return }
+    if !external_file(path) || pending_edit(path) != 0 { return }
     let now = trash_snapshot(path)
     // An editor may briefly remove the original while replacing it. Keep
     // the displayed image and retry on the next activation.

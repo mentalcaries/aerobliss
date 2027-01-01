@@ -53,6 +53,10 @@ pub fn upscale(cg: u64) -> u64 needs { Native, Lanczos } {
     let w = Lanczos.width(cg) * 2
     let h = Lanczos.height(cg) * 2
     let bounds = Rect { x: 0.0, y: 0.0, w: w.to_f64(), h: h.to_f64() }
+    render_bitmap(ctx, cg, output, bounds, false)
+}
+
+priv fn render_bitmap(ctx: u64, cg: u64, output: u64, bounds: Rect, deferred: bool) -> u64 needs { Native, Lanczos } {
     // Preserve RGB profiles. For other models, let Core Image convert to
     // its default RGB output rather than tagging RGBA with an invalid profile.
     let space = Lanczos.space(cg)
@@ -63,8 +67,8 @@ pub fn upscale(cg: u64) -> u64 needs { Native, Lanczos } {
     let format: i32 = 0
     let _ = Lanczos.read_format(mut format, address, 4)
     let selector = Native.sel(c"createCGImage:fromRect:format:colorSpace:deferred:")
-    let result = Lanczos.render(ctx, selector, output, bounds, format, space, false)
-    if result != 0 && (Lanczos.width(result) != w || Lanczos.height(result) != h) {
+    let result = Lanczos.render(ctx, selector, output, bounds, format, space, deferred)
+    if result != 0 && (Lanczos.width(result) != bounds.w.to_u64() || Lanczos.height(result) != bounds.h.to_u64()) {
         Native.release(result)
         return 0
     }

@@ -10,9 +10,20 @@ priv fn read_data(path: u64) -> u64 needs { Native } {
     send(Native.cls(c"NSData"), c"dataWithContentsOfFile:", path)
 }
 
+// A network timeout is retryable. Only a successful read can establish
+// that someone else changed the photo after we displayed it.
+priv fn verify_before_replace(path: u64, input: u64, result: u64) -> bool needs { Native } {
+    if trash_snapshot(path) == 0 { return false }
+    let current = read_data(path)
+    if current == 0 { return false }
+    if send(input, c"isEqualToData:", current) != 0 { return true }
+    store(result, "changed", boxed(1))
+    false
+}
+
 // Use a private staging directory on the destination volume. Preserve the
 // displaced original until the contents of both files have been checked.
-priv fn replace_photo(path: u64, input: u64, output: u64) -> bool needs { Native } {
+priv fn replace_photo(path: u64, input: u64, output: u64, result: u64) -> bool needs { Native } {
     let manager = get(Native.cls(c"NSFileManager"), c"defaultManager")
     let url = send(Native.cls(c"NSURL"), c"fileURLWithPath:", path)
     let dir = Native.temp_dir(manager, Native.sel(c"URLForDirectory:inDomain:appropriateForURL:create:error:"), 99, 1, url, 1, 0)
@@ -24,66 +35,196 @@ priv fn replace_photo(path: u64, input: u64, output: u64) -> bool needs { Native
     if file == 0 { return false }
     let synced = send(file, c"synchronizeAndReturnError:", 0)
     let _ = get(file, c"closeFile")
-    if synced == 0 || send(input, c"isEqualToData:", read_data(path)) == 0 { return false }
+    if synced == 0 || !verify_before_replace(path, input, result) { return false }
     let name = ns(".photo-viewer-${text_of(get(get(Native.cls(c"NSUUID"), c"UUID"), c"UUIDString"))}.bak")
     let backup = send(get(path, c"stringByDeletingLastPathComponent"), c"stringByAppendingPathComponent:", name)
     if !Native.replace(manager, Native.sel(c"replaceItemAtURL:withItemAtURL:backupItemName:options:resultingItemURL:error:"), url, item, name, 2, 0, 0) { return false }
     if send(input, c"isEqualToData:", read_data(backup)) != 0 && send(output, c"isEqualToData:", read_data(path)) != 0 {
         let _ = Native.two(manager, Native.sel(c"removeItemAtPath:error:"), backup, 0)
     } else {
-        warning("The file changed during saving. Check the original at ${text_of(backup)}.")
-        open_file(text_of(path))
+        store(result, "backup", backup)
         return false
     }
     true
 }
 
-priv fn matches_preview(request: u64, path: u64, data: u64) -> bool needs { Native } {
-    request != 0 && data != 0 && send(lookup(request, "path"), c"isEqual:", path) != 0
-        && send(lookup(request, "bytes"), c"isEqualToData:", data) != 0
+// Main-thread state per path. Goal and disk are absolute quarter-turns from
+// the same immutable source. A worker only receives a snapshot of those bytes.
+priv fn pending_edit(path: u64) -> u64 needs { Native } {
+    if path == 0 { return 0 }
+    send(ref_for("edits"), c"objectForKey:", path)
 }
 
-pub fn rotate_current(tag: u64) needs { Native, Rotation } {
+priv fn turns_of(edit: u64, key: str) -> u64 needs { Native } {
+    get(lookup(edit, key), c"unsignedLongLongValue")
+}
+
+priv fn release_edit(edit: u64) needs { Native } {
+    let photo = lookup(edit, "photo")
+    store(photo, "bytes", lookup(edit, "bytes"))
+    let path = lookup(edit, "path")
+    set(ref_for("cache"), c"removeObjectForKey:", path)
+    set(edit, c"removeObjectForKey:", ns("photo"))
+    set(ref_for("edits"), c"removeObjectForKey:", path)
+    if photo != 0 && photo == ref_for("displayed") { refine_for_zoom() }
+}
+
+priv fn stop_save_timer() needs { Native } {
+    let _ = get(ref_for("saveTimer"), c"invalidate")
+    put("saveTimer", 0)
+    put("waitingTurn", 0)
+}
+
+pub fn rotate_current(tag: u64) needs { Native, Lanczos } {
     let path = ref_for("path")
     let preview = ref_for("displayed")
-    let pending = ref_for("turnBytes")
-    if path == 0 || (preview == 0 && pending == 0) || is_movie(text_of(path)) || !raw_type(text_of(path)).is_empty() { return }
-    if pending == 0 && lookup(preview, "bytes") == 0 { warning("Rotation is unavailable for this format."); return }
-    let manager = get(Native.cls(c"NSFileManager"), c"defaultManager")
-    let attrs = Native.two(manager, Native.sel(c"attributesOfItemAtPath:error:"), path, 0)
-    if text_of(lookup(attrs, "NSFileType")) != "NSFileTypeRegular" || send(manager, c"isWritableFileAtPath:", path) == 0 {
-        warning("This photo is not writable.")
+    if path == 0 || preview == 0 || ref_for("quitting") != 0 || is_movie(text_of(path)) || !raw_type(text_of(path)).is_empty() { return }
+    if send(lookup(preview, "path"), c"isEqual:", path) == 0 { return }
+    let input = lookup(preview, "bytes")
+    if input == 0 { warning("Rotation is unavailable for this format."); return }
+    let edit = pending_edit(path)
+    if edit == 0 && get(ref_for("edits"), c"count") >= 6 {
+        warning("Several photos are still saving. Please wait before rotating another photo.")
         return
     }
-    let input = read_data(path)
-    if input == 0 { warning("Cannot read this photo."); return }
-    let matches = if pending != 0 {
-        send(ref_for("savedPath"), c"isEqual:", path) != 0 && send(pending, c"isEqualToData:", input) != 0
-    } else { matches_preview(preview, path, input) }
-    if !matches {
-        warning("This photo has changed. It will be reloaded without rotating.")
-        open_file(text_of(path))
-        return
-    }
-    let output = ref_for("original")
+    let clockwise = tag == 9
     if tag == 18 {
-        if output == 0 || send(ref_for("savedPath"), c"isEqual:", path) == 0 || send(input, c"isEqualToData:", ref_for("saved")) == 0 {
+        let undo = ref_for("undoTurn")
+        if undo == 0 || send(lookup(undo, "path"), c"isEqual:", path) == 0 ||
+            (edit != undo && (edit != 0 || send(lookup(undo, "bytes"), c"isEqualToData:", input) == 0)) {
             warning("No rotation to undo for this version of the photo.")
             return
         }
-    } else {
-        output = rotated_data(input, tag == 9)
-        if output == 0 { warning("This image cannot be rotated losslessly. The original is unchanged."); return }
+        edit = undo
+        clockwise = turns_of(edit, "last") == 8
+    }
+    if edit == 0 {
+        edit = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+        store(edit, "path", path)
+        store(edit, "base", input)
+        store(edit, "bytes", input)
+        store(edit, "bitmap", lookup(preview, "image"))
+    }
+    let goal = (turns_of(edit, "goal") + if clockwise { 1u64 } else { 3u64 }) % 4
+    let image = turn_bitmap(lookup(edit, "bitmap"), goal)
+    if image == 0 { warning("Cannot preview this rotation."); return }
+    let photo = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+    for key in ["path", "bytes", "backing", "longEdge", "previewEdge", "cost"] {
+        store(photo, key, lookup(preview, key))
+    }
+    let size = Native.size(lookup(preview, "image"), Native.sel(c"size"))
+    Native.set_size(image, Native.sel(c"setSize:"), Size { w: size.h, h: size.w })
+    store(photo, "image", image)
+    if ref_for("edits") == 0 { put("edits", get(Native.cls(c"NSMutableDictionary"), c"dictionary")) }
+    let _ = Native.two(ref_for("edits"), Native.sel(c"setObject:forKey:"), edit, path)
+    store(edit, "goal", boxed(goal))
+    store(edit, "last", boxed(tag))
+    store(edit, "photo", photo)
+    put("undoTurn", if tag == 18 { 0 } else { edit })
+    for key in ["trashed", "trashOriginal", "trashSnapshot", "trashParent"] { put(key, 0) }
+    reset_zoom_ui()
+    cancel_refinement()
+    put("editEpoch", get(get(Native.cls(c"NSObject"), c"new"), c"autorelease"))
+    set(ref_for("cache"), c"removeObjectForKey:", path)
+    put("turnAngle", toolbar_value(if clockwise { QUARTER_TURN } else { -QUARTER_TURN }))
+    display(photo)
+    stop_save_timer()
+    if edit != ref_for("writing") && goal == turns_of(edit, "disk") {
+        release_edit(edit)
+        return
+    }
+    put("waitingTurn", edit)
+    put("saveTimer", action_timer(0.75, false))
+}
+
+priv fn flush_turn() needs { Native } {
+    stop_save_timer()
+    start_next_save()
+}
+
+// Submit at most one snapshot at a time. Turns made while the NAS is
+// busy remain coalescible until it is actually their turn to write.
+priv fn start_next_save() needs { Native } {
+    if ref_for("writing") != 0 { return }
+    let edits = get(ref_for("edits"), c"allValues")
+    for i in 0..get(edits, c"count") {
+        let edit = send(edits, c"objectAtIndex:", i)
+        if edit == ref_for("waitingTurn") { continue }
+        if turns_of(edit, "goal") == turns_of(edit, "disk") { release_edit(edit); continue }
+        let req = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+        store(req, "kind", ns("save"))
+        for key in ["path", "bytes", "base", "goal"] { store(req, key, lookup(edit, key)) }
+        put("writing", edit)
+        enqueue_request("save", req)
+        return
+    }
+    if ref_for("quitting") != 0 && get(ref_for("edits"), c"count") == 0 {
+        put("quitting", 0)
+        set(app(), c"replyToApplicationShouldTerminate:", 1)
+    }
+}
+
+@c_fn("pv_should_quit")
+pub fn should_quit(_delegate: u64, _cmd: u64, _app: u64) -> u64 needs { Native } {
+    flush_turn()
+    if ref_for("writing") == 0 { return 1 }
+    put("quitting", boxed(1))
+    2
+}
+
+// Background worker: never touch viewer state or present alerts here.
+priv fn save_rotation(req: u64) needs { Native, Rotation } {
+    let path = lookup(req, "path")
+    let manager = get(Native.cls(c"NSFileManager"), c"defaultManager")
+    if trash_snapshot(path) == 0 || send(manager, c"isWritableFileAtPath:", path) == 0 { return }
+    let base = lookup(req, "base")
+    let turns = turns_of(req, "goal")
+    let output = base
+    if turns != 0 {
+        output = oriented_data(base, turns)
+        if output == 0 { store(req, "unsupported", boxed(1)); return }
         let _ = get(output, c"autorelease")
     }
-    if !replace_photo(path, input, output) { warning("Could not save the rotation."); return }
-    for key in ["trashed", "trashOriginal", "trashSnapshot", "trashParent"] { put(key, 0) }
-    put("original", if tag == 18 { 0 } else { input })
-    put("saved", if tag == 18 { 0 } else { output })
-    put("savedPath", path)
-    let clockwise = if tag == 18 { get(ref_for("savedTurn"), c"unsignedLongLongValue") == 8 } else { tag == 9 }
-    put("savedTurn", if tag == 18 { 0 } else { boxed(tag) })
-    reload_turn(path, output, clockwise)
+    if replace_photo(path, lookup(req, "bytes"), output, req) { store(req, "output", output) }
+}
+
+priv fn can_retry_rotation(req: u64) -> bool needs { Native } {
+    lookup(req, "backup") == 0 && lookup(req, "changed") == 0 && lookup(req, "unsupported") == 0
+}
+
+priv fn finish_save(req: u64) needs { Native } {
+    let edit = ref_for("writing")
+    let path = lookup(req, "path")
+    let output = lookup(req, "output")
+    if output != 0 {
+        store(edit, "bytes", output)
+        store(edit, "disk", lookup(req, "goal"))
+        if turns_of(edit, "goal") == turns_of(edit, "disk") {
+            if ref_for("waitingTurn") == edit { stop_save_timer() }
+            release_edit(edit)
+        }
+    } else {
+        let alert = get(get(Native.cls(c"NSAlert"), c"new"), c"autorelease")
+        set(alert, c"setMessageText:", ns("Couldn’t save rotation for ${text_of(get(path, c"lastPathComponent"))}"))
+        let backup = lookup(req, "backup")
+        let retry = can_retry_rotation(req)
+        let message = if backup != 0 { "Verification failed. Check the original at ${text_of(backup)}." }
+            else if lookup(req, "changed") != 0 { "The file changed on disk. It was left untouched." }
+            else if !retry { "This format cannot be rotated losslessly. The original is unchanged." }
+            else { "Check the connection and write permissions, then try again." }
+        set(alert, c"setInformativeText:", ns(message))
+        if retry { let _ = send(alert, c"addButtonWithTitle:", ns("Retry")) }
+        let _ = send(alert, c"addButtonWithTitle:", ns("Discard Rotation"))
+        if get(alert, c"runModal") != 1000 || !retry {
+            if ref_for("waitingTurn") == edit { stop_save_timer() }
+            if ref_for("undoTurn") == edit { put("undoTurn", 0) }
+            set(ref_for("edits"), c"removeObjectForKey:", path)
+            set(ref_for("cache"), c"removeObjectForKey:", path)
+            if send(path, c"isEqual:", ref_for("path")) != 0 { open_file(text_of(path)) }
+        }
+    }
+    put("writing", 0)
+    start_next_save()
 }
 
 test "atomic rotation preserves original for undo and rejects stale input" {
@@ -96,21 +237,20 @@ test "atomic rotation preserves original for undo and rejects stale input" {
         let path = ns(name)
         let data = Native.two(get(Native.cls(c"NSData"), c"alloc"), Native.sel(c"initWithBase64EncodedString:options:"), ns("iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEElEQVR4nGNocEiAIwZkDgB2GgkBIhz/5AAAAABJRU5ErkJggg=="), 0)
         defer { let _ = get(data, c"release") }
+        let result = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
+        assert !verify_before_replace(path, data, result)
+        assert can_retry_rotation(result)
         assert Native.two(data, Native.sel(c"writeToFile:atomically:"), path, 1) != 0
-        let output = rotated_data(data, true)
+        assert verify_before_replace(path, data, result)
+        let output = oriented_data(data, 1)
         assert output != 0
         defer Native.release(output)
-        let preview = get(Native.cls(c"NSMutableDictionary"), c"dictionary")
-        store(preview, "bytes", data)
-        store(preview, "path", path)
-        assert matches_preview(preview, path, data)
-        assert !matches_preview(0, path, data)
-        assert !matches_preview(preview, ns("/different.png"), data)
-        assert replace_photo(path, data, output)
-        assert !matches_preview(preview, path, read_data(path))
+        assert replace_photo(path, data, output, result)
         assert send(output, c"isEqualToData:", read_data(path)) != 0
-        assert !replace_photo(path, data, output)
-        assert replace_photo(path, output, data)
+        assert !replace_photo(path, data, output, result)
+        assert lookup(result, "changed") != 0
+        assert !can_retry_rotation(result)
+        assert replace_photo(path, output, data, result)
         assert send(data, c"isEqualToData:", read_data(path)) != 0
     }
 }
