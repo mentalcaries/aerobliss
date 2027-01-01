@@ -94,4 +94,6 @@ AeroBliss processes files locally, with no accounts or analytics. By default it 
 
 Source code © 2026 [mentalcaries](https://github.com/mentalcaries), released under the [MIT License](LICENSE). The AeroBliss name, icon and photographs of Pigeon Point, Castara and Paramin are reserved separately.
 
+The [NauthStar Studios](https://nauthstar.com) name, logo and visual identity are proprietary assets of NauthStar Studios and are excluded from the MIT License. All rights reserved.
+
 <sub>Screenshot photography from Unsplash: [alpine lake](https://images.unsplash.com/photo-1470770841072-f978cf4d019e), [red fox](https://images.unsplash.com/photo-1474511320723-9a56873867b5) and [coast](https://images.unsplash.com/photo-1505142468610-359e7d316be0). The video preview pans across the coastal photograph.</sub>

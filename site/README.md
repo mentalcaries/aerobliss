@@ -14,4 +14,6 @@ For the next release, check the public assets signed out and compare the DMG wit
 
 ## Assets
 
+The footer loads the [monochrome NauthStar logo](https://nauthstar.com/assets/logo-mono.svg) directly from nauthstar.com. The NauthStar Studios name, logo and visual identity are reserved by NauthStar Studios and excluded from the MIT source license.
+
 The icon and edited Paramin, Castara and Pigeon Point photographs are reserved for AeroBliss. The other photographs are cropped from the app screenshots; see the repository README for credits. The interactive viewer demonstrates the Modern layout. Zoom and rotation affect the current preview only.
