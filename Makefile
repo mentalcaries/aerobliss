@@ -7,7 +7,10 @@ DMG_TOOLS := $(HOME)/Library/Caches/AeroBliss/dmg-tools
 APP := build/$(APP_NAME).app
 EXECUTABLE := $(APP)/Contents/MacOS/$(APP_NAME)
 
-.PHONY: all app release sample sign-developer-id clean
+NOTARY_PROFILE ?= AeroBliss-Notary
+SIGNED := dist/signed
+
+.PHONY: all app release sample sign-developer-id signed-dmg notarize finalize clean
 
 all: app
 
@@ -58,12 +61,42 @@ sample:
 		-af "highpass=f=85,lowpass=f=1800,tremolo=f=0.22:d=0.55,afade=t=in:d=1,afade=t=out:st=10.5:d=1.5" \
 		-c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart build/samples/3.mp4
 
-# Optional distribution signing: make sign-developer-id IDENTITY="Developer ID Application: ..."
-sign-developer-id: app
+# Build in an empty directory so stale local resources never get signed.
+sign-developer-id:
 	@test -n "$(IDENTITY)" || (echo 'Set IDENTITY to your Developer ID Application signing identity' >&2; exit 1)
-	ditto "$(APP)" "dist/$(APP_NAME).app"
-	cp Info.plist "dist/$(APP_NAME).app/Contents/Info.plist"
-	codesign --force --deep --options runtime --timestamp --sign "$(IDENTITY)" "dist/$(APP_NAME).app"
+	test -n "$(VERSION)"
+	mkdir -p "$(SIGNED)"
+	@set -eu; stage=$$(mktemp -d "$${TMPDIR:-/tmp}/aerobliss-sign.XXXXXXXX"); \
+	trap 'rm -rf "$$stage"' EXIT; \
+	bundle="$$stage/$(APP_NAME).app"; \
+	$(MAKE) app APP="$$bundle"; \
+	cp Info.plist "$$bundle/Contents/Info.plist"; \
+	codesign --force --options runtime --timestamp --sign "$(IDENTITY)" "$$bundle"; \
+	codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$$bundle"; \
+	rm -rf "$(SIGNED)/$(APP_NAME).app"; \
+	mv "$$bundle" "$(SIGNED)/$(APP_NAME).app"
+
+signed-dmg: sign-developer-id $(DMG_TOOLS)/.installed
+	test ! -e "$(SIGNED)/$(DMG)"
+	"$(DMG_TOOLS)/bin/dmgbuild" -s packaging/dmg.py -D app="$(SIGNED)/$(APP_NAME).app" "$(APP_NAME)" "$(SIGNED)/$(DMG)"
+	codesign --timestamp --sign "$(IDENTITY)" "$(SIGNED)/$(DMG)"
+	codesign --verify --strict "$(SIGNED)/$(DMG)"
+	hdiutil verify "$(SIGNED)/$(DMG)"
+	sh packaging/verify.sh "$(SIGNED)/$(DMG)" "$(APP_NAME)"
+
+notarize: signed-dmg
+	xcrun notarytool submit "$(SIGNED)/$(DMG)" --keychain-profile "$(NOTARY_PROFILE)" --wait
+	$(MAKE) finalize
+
+# Resume after an interrupted wait without rebuilding the submitted image.
+finalize:
+	xcrun stapler staple "$(SIGNED)/$(DMG)"
+	xcrun stapler validate "$(SIGNED)/$(DMG)"
+	codesign --verify --strict "$(SIGNED)/$(DMG)"
+	spctl --assess --type open --context context:primary-signature -vv "$(SIGNED)/$(DMG)"
+	hdiutil verify "$(SIGNED)/$(DMG)"
+	sh packaging/verify.sh "$(SIGNED)/$(DMG)" "$(APP_NAME)" notarized
+	cd "$(SIGNED)" && shasum -a 256 "$(DMG)" > SHA256SUMS.txt
 
 clean:
 	rm -rf build

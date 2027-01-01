@@ -143,6 +143,7 @@ pub fn launched(_delegate: u64, _cmd: u64, _note: u64) needs { Native, LandingRu
     assert Native.method(cls, Native.sel(c"performDragOperation:"), LandingRuntime.drop_ptr().raw(), c"B@:@")
     Native.register(cls)
     put("landscapeIndex", boxed(LandingRuntime.random(4).to_u64()))
+    if ref_for("path") == 0 && installer_start() { set(app(), c"terminate:", 0); return }
     if !disabled("NoAutoUpdates") && !release_version().is_empty() {
         put("updateTimer", action_timer(3.0, false))
     }

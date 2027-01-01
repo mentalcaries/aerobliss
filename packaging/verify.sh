@@ -7,6 +7,9 @@ trap 'rmdir "$mount"' EXIT
 hdiutil attach -readonly -noautoopen -nobrowse -mountpoint "$mount" "$1"
 trap 'hdiutil detach "$mount" && rmdir "$mount"' EXIT
 codesign --verify --deep --strict "$mount/$2.app"
+if [ "${3:-}" = notarized ]; then
+    spctl --assess --type execute -vv "$mount/$2.app"
+fi
 cmp Info.plist "$mount/$2.app/Contents/Info.plist"
 cmp LICENSE "$mount/$2.app/Contents/Resources/LICENSE"
 for name in classic modern; do

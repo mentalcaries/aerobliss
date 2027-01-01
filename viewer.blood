@@ -289,6 +289,13 @@ pub fn action(_target: u64, _cmd: u64, sender: u64) needs { Native, Video, Rotat
     if sender == ref_for("updateTimer") { update_tick(); return }
     if sender == ref_for("controlsTimer") { controls_timeout(); return }
     if sender == ref_for("hideTimer") { finish_controls_hide(); return }
+    if sender == ref_for("cleanupTimer") {
+        put("cleanupTimer", 0)
+        cleanup_installer(ref_for("cleanupReceipt"), get(ref_for("cleanupTrash"), c"boolValue") == 1)
+        put("cleanupTrash", 0)
+        put("cleanupReceipt", 0)
+        return
+    }
     if sender == ref_for("landscapeTimer") { change_landscape(); return }
     if sender == ref_for("zoomTimer") { zoom_tick(); return }
     if sender == ref_for("zoomHintTimer") { hide_zoom_hint(); return }

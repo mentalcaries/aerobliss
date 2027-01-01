@@ -9,7 +9,7 @@ Use a copy supplied directly by the maintainer or a published asset from [GitHub
 To verify a download in your Downloads folder, open Terminal and run:
 
 ```sh
-shasum -a 256 ~/Downloads/AeroBliss-0.1.0-beta.2.dmg
+shasum -a 256 ~/Downloads/AeroBliss-0.1.0-beta.3.dmg
 ```
 
 Compare the result with the maintainer’s `SHA256SUMS.txt`. A match confirms the file matches that checksum. It can’t verify the publisher if both files came from an untrusted source. Stop if the values differ.
@@ -17,11 +17,12 @@ Compare the result with the maintainer’s `SHA256SUMS.txt`. A match confirms th
 ## Install and open
 
 1. Open the downloaded DMG.
-2. Drag **AeroBliss** onto the **Applications** folder in the same window. Wait for Finder to finish copying.
-3. Eject **AeroBliss** in the Finder sidebar. You can now delete the DMG from Downloads.
-4. Open **AeroBliss** from **Applications**. On a new Mac, launch the app directly to see the welcome screen. Setting a default viewer is optional.
+2. Double-click **AeroBliss**. If the installer can verify the DMG in Downloads, you can check the box to move that file to the Trash after installation. Leave it unchecked to keep the download.
+3. Choose **Install AeroBliss**. The app opens from Applications and ejects the disk image. Setting a default viewer is optional.
 
-This beta has no Apple Developer ID signature or notarization. If macOS says it cannot verify the developer, proceed only if you trust the source. After the first launch attempt, macOS may offer **System Settings → Privacy & Security → Open Anyway** for AeroBliss. See [Apple’s instructions](https://support.apple.com/en-us/102445).
+If the installer doesn’t appear or the copy fails, drag **AeroBliss** onto **Applications** in Finder. Open the installed copy to see available cleanup options. If the image stays mounted, eject it in Finder.
+
+Beta 3 is signed with Developer ID and notarized by Apple. macOS may ask you to confirm opening an app downloaded from the internet. If macOS cannot verify the developer, stop and check that you downloaded the official Beta 3 DMG. See [Apple’s guidance](https://support.apple.com/en-us/102445).
 
 If macOS reports malware, damage or a revoked signature, stop and report it. Leave Gatekeeper enabled.
 
@@ -31,7 +32,7 @@ By default, AeroBliss checks GitHub when you launch it, at most once per day. Be
 
 Choose **Download Update** to open the installer link in your browser, or **View Release Notes** for the release page and checksum.
 
-Quit AeroBliss first. Drag the new copy onto **Applications** and choose **Replace** when Finder asks. Eject the disk image and reopen AeroBliss from Applications. Your preferences are preserved. To change image or RAW associations, open **Settings → Defaults**.
+Quit AeroBliss first. Open the new DMG, double-click **AeroBliss** and choose **Replace AeroBliss**. The installer keeps your preferences and moves the previous app to the Trash after launching its replacement. For a manual update, drag the app to Applications and choose **Replace** in Finder. To change image or RAW associations, open **Settings → Defaults**.
 
 ## Testing the beta
 

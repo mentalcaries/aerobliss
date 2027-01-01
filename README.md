@@ -8,9 +8,9 @@ The classic Windows picture viewers inspired the way you browse. The name pays t
 
 ## Installing the beta
 
-Open [AeroBliss-0.1.0-beta.2.dmg](https://github.com/mentalcaries/aerobliss/releases/download/v0.1.0-beta.2/AeroBliss-0.1.0-beta.2.dmg) and drag **AeroBliss** onto **Applications**. Eject the disk image, then open AeroBliss from Applications.
+Open [AeroBliss-0.1.0-beta.3.dmg](https://github.com/mentalcaries/aerobliss/releases/download/v0.1.0-beta.3/AeroBliss-0.1.0-beta.3.dmg), double-click **AeroBliss** and choose **Install AeroBliss**. The installed copy opens and ejects the installer. You can also drag the app to **Applications** in Finder.
 
-**This beta is ad-hoc signed and has not been notarized by Apple.** macOS may block the first launch. See the [installation guide](docs/installation.md) for checksum verification and Apple’s guidance.
+Beta 3 is signed with Developer ID and notarized by Apple. See the [installation guide](docs/installation.md) for verification and update instructions.
 
 ## Browsing a folder
 
@@ -82,7 +82,9 @@ open build/AeroBliss.app
 
 `make app` builds **AeroBliss Dev** (`com.mentalcaries.aerobliss.dev`) with separate preferences and no automatic file-handler ranking. The development copy can be opened directly for testing.
 
-The Makefile uses `~/.blood/bin/blood` by default. To package the app, run `make release`. It stages the release identity (`com.mentalcaries.aerobliss`) in a temporary directory and creates the DMG and checksum in `dist/` without publishing them. Packaging needs Python 3 with `venv` and `pip`. The first run downloads the pinned packaging tools from PyPI into `~/Library/Caches/AeroBliss/`.
+The Makefile uses `~/.blood/bin/blood` by default. `make release` produces a local ad-hoc DMG and checksum in `dist/`. Packaging needs Python 3 with `venv` and `pip`. The first run downloads the pinned packaging tools from PyPI into `~/Library/Caches/AeroBliss/`.
+
+For distribution, use a clean checkout, a Developer ID Application signing identity and a `notarytool` Keychain profile. Run `make notarize IDENTITY="<certificate SHA-1>" NOTARY_PROFILE="AeroBliss-Notary"`. This signs the app and DMG, submits the DMG to Apple, attaches the ticket and checks Gatekeeper before writing `dist/signed/SHA256SUMS.txt`. If the wait is interrupted, check the submission with `xcrun notarytool info <id> --keychain-profile AeroBliss-Notary` and run `make finalize` after acceptance. Keep the original submitted DMG. Publish only the finalized DMG and matching checksum from `dist/signed/`.
 
 Run `blood check`, `blood lint` and `blood test --engine native` in a logged-in macOS session. With FFmpeg installed, `make sample` creates a short video for testing playback.
 

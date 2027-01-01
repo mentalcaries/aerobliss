@@ -6,7 +6,7 @@ Viewing preferences are stored locally by macOS under `com.mentalcaries.aeroblis
 
 By default, AeroBliss checks the public GitHub Releases API over HTTPS after launch, at most once every 24 hours. GitHub receives your IP address and standard request headers. The app sends no filenames, photos or device identifiers. Disable **Automatically check for updates** in Settings to prevent future automatic checks. Manual checks remain available. No login item or background service is installed. Downloads and release notes open in your browser; installation requires your action.
 
-The beta uses an ad-hoc signature. It has no Apple-verified publisher identity or notarization. See [installation and verification](docs/installation.md).
+The official Beta 3 download is signed with Developer ID and notarized by Apple. Betas 1 and 2 used ad-hoc signatures. The installer checks the mounted image locally and may request Downloads access. Moving the installer download to the Trash is optional. See [installation and verification](docs/installation.md).
 
 ## Reporting a problem
 
