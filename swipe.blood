@@ -24,36 +24,116 @@ priv fn over_view(point: Size, view: u64) -> bool needs { Native } {
 }
 
 // Leave the actual view frame, scroll origin and zoom untouched.
-priv fn swipe_motion(view: u64, from: f64, to: f64, hold: bool) needs { Native } {
+priv fn swipe_motion(view: u64, from: f64, to: f64, duration: f64) needs { Native } {
     let layer = get(view, c"layer")
     if layer == 0 { return }
-    if reduce_motion() || disabled("NoFade") {
+    if reduce_motion() {
         set(layer, c"removeAnimationForKey:", ns("browseSwipe"))
         return
     }
     let animation = send(Native.cls(c"CABasicAnimation"), c"animationWithKeyPath:", ns("transform.translation.x"))
     set(animation, c"setFromValue:", toolbar_value(from))
     set(animation, c"setToValue:", toolbar_value(to))
-    Native.real(animation, Native.sel(c"setDuration:"), if hold { 1.0 } else { 0.15 })
-    if hold {
-        set(animation, c"setRemovedOnCompletion:", 0)
-        set(animation, c"setFillMode:", ns("forwards"))
-    }
+    Native.real(animation, Native.sel(c"setDuration:"), if duration == 0.0 { 1.0 } else { duration })
+    // Keep the departing page offscreen until AppKit has hidden its view.
+    set(animation, c"setRemovedOnCompletion:", 0)
+    set(animation, c"setFillMode:", ns("forwards"))
     set(animation, c"setTimingFunction:", send(Native.cls(c"CAMediaTimingFunction"), c"functionWithName:", ns("easeOut")))
     let _ = Native.two(layer, Native.sel(c"addAnimation:forKey:"), animation, ns("browseSwipe"))
 }
 
-priv fn swipe_offset(x: f64) -> f64 {
+priv fn reset_swipe() needs { Native } {
+    clear_probe()
+    if ref_for("swipeView") == 0 && ref_for("swipeOutgoing") == 0 && ref_for("swipeTimer") == 0 { return }
+    let _ = get(ref_for("swipeTimer"), c"invalidate")
+    for key in ["scroll", "spare", "swipeView", "swipeOutgoing", "visibleVideo", "retiringVideo"] {
+        set(get(ref_for(key), c"layer"), c"removeAnimationForKey:", ns("browseSwipe"))
+    }
+    for key in ["swipeView", "swipeOutgoing", "swipeTimer", "swipeX", "swipeY", "swipePath", "swipePreview", "swipeOffset", "swipeWidth"] {
+        put(key, 0)
+    }
+}
+
+// Lay out the adjacent photo in the same spare viewport display() will
+// promote on release. Do not change the selection or the active zoom.
+priv fn swipe_preview(photo: u64) needs { Native } {
+    if photo == ref_for("swipePreview") { return }
+    put("swipePreview", photo)
+    let page = ref_for("spare")
+    let document = get(page, c"documentView")
+    let image = lookup(photo, "image")
+    set(document, c"setImage:", image)
+    set(page, c"setHidden:", flag(image == 0))
+    if image == 0 { return }
+    match_screen(photo, Native.number(ref_for("win"), Native.sel(c"backingScaleFactor")))
+    let size = Native.size(image, Native.sel(c"size"))
+    let fit = fit_image(page, size)
+    Native.set_size(document, Native.sel(c"setFrameSize:"), size)
+    zoom_limits(page, fit, fit)
+    center_zoom(page, size, fit)
+    let _ = get(page, c"layoutSubtreeIfNeeded")
+}
+
+priv fn page_offset(x: f64, width: f64, neighbor: bool) -> f64 {
+    if neighbor { return std.num.clamp(x, -width, width) }
     72.0 * x / (96.0 + std.num.max(x, -x))
 }
 
-priv fn cancel_swipe() needs { Native } {
+priv fn track_swipe(x: f64) needs { Native } {
     let view = ref_for("swipeView")
     if view == 0 { return }
-    let offset = swipe_offset(Native.number(ref_for("swipeX"), Native.sel(c"doubleValue")))
-    if offset != 0.0 { swipe_motion(view, offset, 0.0, false) }
-    else { set(get(view, c"layer"), c"removeAnimationForKey:", ns("browseSwipe")) }
-    for key in ["swipeView", "swipeX", "swipeY"] { put(key, 0) }
+    let width = Native.bounds(view, Native.sel(c"frame")).w
+    let span = if x < 0.0 { width } else { -width }
+    if ref_for("swipeWidth") == 0 || Native.number(ref_for("swipeWidth"), Native.sel(c"doubleValue")) != span {
+        let path = navigation_path(if x < 0.0 { 2 } else { 1 }, false)
+        put("swipeWidth", toolbar_value(span))
+        put("swipePath", if send(path, c"isEqual:", ref_for("path")) != 0 { 0 } else { path })
+        swipe_preview(0)
+    }
+    if reduce_motion() { return }
+    let path = ref_for("swipePath")
+    if path != 0 && ref_for("swipePreview") == 0 && !is_movie(text_of(path)) {
+        swipe_preview(cached_photo(path))
+    }
+    // The empty viewport follows the same path while media is loading.
+    set(ref_for("spare"), c"setHidden:", flag(path == 0))
+    let offset = page_offset(x, width, path != 0)
+    put("swipeOffset", toolbar_value(offset))
+    swipe_motion(view, offset, offset, 0.0)
+    if path != 0 { swipe_motion(ref_for("spare"), offset + span, offset + span, 0.0) }
+}
+
+// Both pages use the same easing, distance and transaction. Their edges
+// stay exactly one viewport apart throughout the release or cancellation.
+priv fn settle_swipe(outgoing: u64, incoming: u64, commit: bool) needs { Native } {
+    let offset = Native.number(ref_for("swipeOffset"), Native.sel(c"doubleValue"))
+    let span = Native.number(ref_for("swipeWidth"), Native.sel(c"doubleValue"))
+    if reduce_motion() || span == 0.0 || (!commit && offset == 0.0) {
+        reset_swipe()
+        release_spare()
+        return
+    }
+    let end = if commit { -span } else { 0.0 }
+    let duration = if commit { 0.12 + 0.12 * (1.0 + offset / span) } else { 0.16 }
+    swipe_motion(outgoing, offset, end, duration)
+    if incoming != 0 { swipe_motion(incoming, offset + span, end + span, duration) }
+    put("swipeTimer", action_timer(duration + 0.03, false))
+    put("swipeOutgoing", 0)
+    put("swipeView", 0)
+    put("swipePath", 0)
+    put("swipePreview", 0)
+}
+
+priv fn finish_swipe(next: u64) needs { Native } {
+    settle_swipe(ref_for("swipeOutgoing"), next, true)
+}
+
+priv fn cancel_swipe() needs { Native } {
+    clear_probe()
+    let view = ref_for("swipeView")
+    if view == 0 { return }
+    let incoming = if ref_for("swipePath") != 0 { ref_for("spare") } else { 0 }
+    settle_swipe(view, incoming, false)
 }
 
 @c_fn("pv_swipe_resign")
@@ -61,10 +141,14 @@ pub fn swipe_resign(_target: u64, _cmd: u64, _note: u64) needs { Native } {
     cancel_swipe()
 }
 
+priv fn swipe_distance_met(distance: f64) -> bool { distance >= 48.0 }
+
 priv fn swipe_step(view: u64, phase: u64, dx: f64, dy: f64) -> bool needs { Native, Video } {
     if phase & 1 != 0 {
-        cancel_swipe()
         if view == 0 { return false }
+        reset_swipe()
+        stop_fade()
+        finish_turn()
         put("swipeView", view)
     }
     if ref_for("swipeView") == 0 { return false }
@@ -80,24 +164,17 @@ priv fn swipe_step(view: u64, phase: u64, dx: f64, dy: f64) -> bool needs { Nati
         cancel_swipe()
         return false
     }
-    if phase & 8 != 0 {
-        cancel_swipe()
-        if distance >= 48.0 && distance > vertical * 1.5 {
-            let previous = get(ref_for("path"), c"retain")
-            defer { let _ = get(previous, c"release") }
-            advance(if x < 0.0 { 2 } else { 1 }, false)
-            if send(previous, c"isEqual:", ref_for("path")) == 0 {
-                let entry = toolbar_value(if x < 0.0 { 48.0 } else { -48.0 })
-                if ref_for("pending") != 0 || ref_for("readyTimer") != 0 { put("swipeEntry", entry) }
-                else { swipe_motion(swipe_surface(), Native.number(entry, Native.sel(c"doubleValue")), 0.0, false) }
-            }
-        }
-        return true
-    }
     put("swipeX", toolbar_value(x))
     put("swipeY", toolbar_value(y))
-    let offset = swipe_offset(x)
-    swipe_motion(view, offset, offset, true)
+    track_swipe(x)
+    if phase & 8 != 0 {
+        let path = ref_for("swipePath")
+        if swipe_distance_met(distance) && distance > vertical * 1.5 && path != 0 {
+            put("swipeOutgoing", view)
+            put("swipeView", 0)
+            select_media(path)
+        } else { cancel_swipe() }
+    }
     true
 }
 
@@ -105,10 +182,79 @@ priv fn swipe_stream(phase: u64, momentum: u64, precise: bool) -> bool {
     phase & 31 != 0 && momentum == 0 && precise
 }
 
+// Only the opening motion may claim navigation. Allow a short acceleration
+// interval, then return the entire gesture to AppKit for native panning.
+@derive(Copy)
+priv enum ZoomIntent { Wait, Pan, Flick }
+
+priv fn zoom_intent(x: f64, vertical: f64, elapsed: f64) -> ZoomIntent {
+    let distance = std.num.max(x, -x)
+    if elapsed < 0.0 || elapsed > 0.060 || (vertical >= 6.0 && vertical * 2.5 > distance) { return .Pan }
+    if swipe_distance_met(distance) && distance >= 750.0 * elapsed { return .Flick }
+    if elapsed >= 0.035 && distance < 350.0 * elapsed { return .Pan }
+    .Wait
+}
+
+priv fn clear_probe() needs { Native } {
+    if ref_for("probeEvents") == 0 { return }
+    for key in ["probeEvents", "probeX", "probeY", "probeStart", "probeView"] { put(key, 0) }
+}
+
+priv fn zoom_gesture(event: u64, phase: u64, dx: f64, dy: f64, time: f64) -> bool needs { Native, Video } {
+    let scroll = ref_for("scroll")
+    if phase & 1 != 0 {
+        cancel_swipe()
+        put("probeEvents", get(Native.cls(c"NSMutableArray"), c"array"))
+        put("probeStart", toolbar_value(time))
+        put("probeView", scroll)
+    }
+    let events = ref_for("probeEvents")
+    if events == 0 || ref_for("probeView") != scroll || phase & 16 != 0 {
+        clear_probe()
+        return false
+    }
+    let x = Native.number(ref_for("probeX"), Native.sel(c"doubleValue")) + dx
+    let vertical = Native.number(ref_for("probeY"), Native.sel(c"doubleValue")) + std.num.max(dy, -dy)
+    let elapsed = time - Native.number(ref_for("probeStart"), Native.sel(c"doubleValue"))
+    let count = get(events, c"count")
+    match zoom_intent(x, vertical, elapsed) {
+        .Flick => {
+            clear_probe()
+            let claimed = swipe_step(scroll, 1, x, 0.0)
+            if claimed { put("flickWindow", ref_for("win")) }
+            if claimed && phase & 8 != 0 { return swipe_step(scroll, 8, 0.0, 0.0) }
+            return claimed
+        }
+        .Wait if phase & 8 == 0 && count < 16 => {
+            set(events, c"addObject:", event)
+            put("probeX", toolbar_value(x))
+            put("probeY", toolbar_value(vertical))
+            return true
+        }
+        _ => {
+            // Replay the original begin and deltas, then let sendEvent:
+            // forward this event and the rest of the pan normally.
+            let _ = get(events, c"retain")
+            defer { let _ = get(events, c"release") }
+            clear_probe()
+            for i in 0..count {
+                set(scroll, c"scrollWheel:", send(events, c"objectAtIndex:", i))
+            }
+            return false
+        }
+    }
+}
+
 priv fn browse_swipe(event: u64) -> bool needs { Native, Video } {
     if get(event, c"type") != 22 { return false }
     let phase = get(event, c"phase")
-    if !swipe_stream(phase, get(event, c"momentumPhase"), get(event, c"hasPreciseScrollingDeltas") != 0) { return false }
+    let momentum = get(event, c"momentumPhase")
+    if momentum != 0 && ref_for("flickWindow") != 0 && get(event, c"window") == ref_for("flickWindow") {
+        if momentum & 24 != 0 { put("flickWindow", 0) }
+        return true
+    }
+    if phase & 1 != 0 { put("flickWindow", 0); clear_probe() }
+    if !swipe_stream(phase, momentum, get(event, c"hasPreciseScrollingDeltas") != 0) { return false }
     let win = ref_for("win")
     if win == 0 || get(event, c"window") != win || get(app(), c"keyWindow") != win ||
         get(app(), c"modalWindow") != 0 || get(win, c"attachedSheet") != 0 ||
@@ -117,7 +263,8 @@ priv fn browse_swipe(event: u64) -> bool needs { Native, Video } {
         cancel_swipe()
         return false
     }
-    let view = swipe_surface()
+    let surface = swipe_surface()
+    let view = if surface == 0 { ref_for("scroll") } else { surface }
     if phase & 1 != 0 {
         let point = Native.size(event, Native.sel(c"locationInWindow"))
         if !over_view(point, view) || over_view(point, ref_for("photoStrip")) ||
@@ -126,7 +273,23 @@ priv fn browse_swipe(event: u64) -> bool needs { Native, Video } {
             return false
         }
     }
-    swipe_step(view, phase, Native.number(event, Native.sel(c"scrollingDeltaX")), Native.number(event, Native.sel(c"scrollingDeltaY")))
+    let dx = Native.number(event, Native.sel(c"scrollingDeltaX"))
+    let dy = Native.number(event, Native.sel(c"scrollingDeltaY"))
+    if ref_for("probeEvents") != 0 || (surface == 0 && phase & 1 != 0) {
+        return zoom_gesture(event, phase, dx, dy, Native.number(event, Native.sel(c"timestamp")))
+    }
+    swipe_step(view, phase, dx, dy)
+}
+
+test "only a fast horizontal start claims a zoomed swipe" {
+    assert zoom_intent(-8.0, 1.0, 0.012) is .Wait
+    assert zoom_intent(40.0, 0.0, 0.020) is .Wait
+    assert zoom_intent(-48.0, 0.0, 0.040) is .Flick
+    assert zoom_intent(9.0, 0.0, 0.040) is .Pan
+    assert zoom_intent(-120.0, 0.0, 0.090) is .Pan
+    assert zoom_intent(50.0, 26.0, 0.020) is .Pan
+    assert zoom_intent(0.0, 10.0, 0.010) is .Pan
+    for x in [-52.0f64, 52.0] { assert zoom_intent(x, 4.0, 0.040) is .Flick }
 }
 
 test "swipe ignores wheels and momentum and yields to zoomed panning" {
@@ -139,4 +302,12 @@ test "swipe ignores wheels and momentum and yields to zoomed panning" {
     assert swipe_fits(Size { w: 1800.0, h: 1200.0 }, viewport, 0.5)
     assert !swipe_fits(Size { w: 1800.0, h: 600.0 }, viewport, 1.0)
     assert !swipe_fits(Size { w: 600.0, h: 1200.0 }, viewport, 1.0)
+}
+
+test "swipe follows the drag up to a page and resists only at a folder boundary" {
+    for x in [-240.0f64, 240.0] {
+        assert page_offset(x, 960.0, true) == x
+        assert page_offset(x * 5.0, 960.0, true) == x * 4.0
+        assert page_offset(x, 960.0, false) / x < 0.3
+    }
 }

@@ -8,9 +8,9 @@ The classic Windows picture viewers inspired the way you browse. The name pays t
 
 ## Installing the beta
 
-Open [AeroBliss-0.1.0-beta.4.dmg](https://github.com/mentalcaries/aerobliss/releases/download/v0.1.0-beta.4/AeroBliss-0.1.0-beta.4.dmg), double-click **AeroBliss** and choose **Install AeroBliss**. The installed copy opens and ejects the installer. You can also drag the app to **Applications** in Finder.
+Open [AeroBliss-0.1.0-beta.5.dmg](https://github.com/mentalcaries/aerobliss/releases/download/v0.1.0-beta.5/AeroBliss-0.1.0-beta.5.dmg), double-click **AeroBliss** and choose **Install AeroBliss**. The installed copy opens and ejects the installer. You can also drag the app to **Applications** in Finder.
 
-Beta 4 is signed with Developer ID and notarized by Apple. See the [installation guide](docs/installation.md) for verification and update instructions.
+Beta 5 is signed with Developer ID and notarized by Apple. See the [installation guide](docs/installation.md) for verification and update instructions.
 
 ## Browsing a folder
 
@@ -18,7 +18,7 @@ Choose **Open With → AeroBliss** in Finder, or press **⌘O** in the app. Aero
 
 Finder can take time to save changes. Grouped views, manually placed icons and different windows showing the same folder can differ from AeroBliss. Reopen a file to refresh the folder order. AeroBliss reads saved settings locally without asking for control of Finder.
 
-Swipe horizontally with two fingers over the viewer to browse one file at a time. With natural scrolling enabled, swipe left for the next file and right for the previous one. When a zoomed photo extends beyond the window, two fingers pan it instead. Pinch to zoom.
+Swipe horizontally with two fingers over the viewer to browse one file at a time. With natural scrolling enabled, swipe left for the next file and right for the previous one. Pinch to zoom. When a photo extends beyond the window, move two fingers slowly to pan, or start with a quick horizontal flick to change files.
 
 The toolbar changes with the file. Previous, Play and Next stay in the same place. On photos, Play starts a slideshow that skips videos. Videos open paused on the first frame, with a timeline, volume and mute controls.
 

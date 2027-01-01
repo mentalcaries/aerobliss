@@ -157,6 +157,7 @@ pub fn zoom_resize(_target: u64, _cmd: u64, notification: u64) needs { Native } 
 @c_fn("pv_zoom_magnify")
 pub fn zoom_live_magnify(_target: u64, _cmd: u64, notification: u64) needs { Native } {
     if get(notification, c"object") != ref_for("scroll") { return }
+    cancel_swipe()
     stop_zoom()
     finish_turn()
     put("zoomMode", boxed(4))

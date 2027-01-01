@@ -9,7 +9,7 @@ Use a copy supplied directly by the maintainer or a published asset from [GitHub
 To verify a download in your Downloads folder, open Terminal and run:
 
 ```sh
-shasum -a 256 ~/Downloads/AeroBliss-0.1.0-beta.4.dmg
+shasum -a 256 ~/Downloads/AeroBliss-0.1.0-beta.5.dmg
 ```
 
 Compare the result with the maintainer’s `SHA256SUMS.txt`. A match confirms the file matches that checksum. It can’t verify the publisher if both files came from an untrusted source. Stop if the values differ.
@@ -22,7 +22,7 @@ Compare the result with the maintainer’s `SHA256SUMS.txt`. A match confirms th
 
 If the installer doesn’t appear or the copy fails, drag **AeroBliss** onto **Applications** in Finder. Open the installed copy to see available cleanup options. If the image stays mounted, eject it in Finder.
 
-Beta 4 is signed with Developer ID and notarized by Apple. macOS may ask you to confirm opening an app downloaded from the internet. If macOS cannot verify the developer, stop and check that you downloaded the official Beta 4 DMG. See [Apple’s guidance](https://support.apple.com/en-us/102445).
+Beta 5 is signed with Developer ID and notarized by Apple. macOS may ask you to confirm opening an app downloaded from the internet. If macOS cannot verify the developer, stop and check that you downloaded the official Beta 5 DMG. See [Apple’s guidance](https://support.apple.com/en-us/102445).
 
 If macOS reports malware, damage or a revoked signature, stop and report it. Leave Gatekeeper enabled.
 

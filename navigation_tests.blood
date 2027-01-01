@@ -1,6 +1,8 @@
 namespace viewer
 
 priv extern service Events {
+    fn scroll(source: u64, unit: u32, wheels: u32, y: i32, x: i32, z: i32) -> u64 = "CGEventCreateScrollWheelEvent2"
+    fn field(event: u64, field: u32, value: i64) = "CGEventSetIntegerValueField"
     fn key(o: u64, s: u64, kind: u64, move location: Size, flags: u64, time: f64, window: u64, ctx: u64, chars: u64, plain: u64, repeated: bool, code: u16) -> u64 = "objc_msgSend"
 }
 
@@ -102,14 +104,24 @@ test "AppKit right arrow reaches the viewer and updates selection" {
         let surface = ref_for("scroll")
         assert swipe_step(surface, 1, 3.0, 0.0)
         assert swipe_step(surface, 4, 150.0, 1.0)
-        if !reduce_motion() && !disabled("NoFade") {
+        if !reduce_motion() {
             let held = send(get(surface, c"layer"), c"animationForKey:", ns("browseSwipe"))
             assert held != 0 && get(held, c"isRemovedOnCompletion") == 0
             assert text_of(get(held, c"fillMode")) == "forwards"
         }
         assert text_of(ref_for("path")) == "/b.jpg"
+        if !reduce_motion() {
+            assert swipe_translation(ref_for("spare"), "fromValue") == -807.0
+        }
         assert swipe_step(surface, 8, 0.0, 0.0)
         assert text_of(ref_for("path")) == "/a.jpg"
+        assert ref_for("pending") != 0
+        if !reduce_motion() {
+            assert swipe_translation(ref_for("scroll"), "fromValue") == -807.0
+            assert swipe_translation(ref_for("scroll"), "toValue") == 0.0
+            let _ = get(ref_for("swipeTimer"), c"fire")
+        }
+        surface = ref_for("scroll")
         assert !swipe_step(surface, 4, 200.0, 0.0)
         assert !swipe_step(surface, 8, 0.0, 0.0)
         assert swipe_step(surface, 1, -75.0, 0.0)
@@ -149,9 +161,107 @@ test "AppKit right arrow reaches the viewer and updates selection" {
         assert Native.size(landscape, Native.sel(c"size")).w == 1800.0
         display(wide)
         assert ref_for("fadeTimer") == 0
+        if ref_for("swipeTimer") != 0 {
+            let _ = get(ref_for("swipeTimer"), c"fire")
+            assert ref_for("swipeTimer") == 0
+        }
+        // Two cached pages must stay adjacent from drag through release.
+        let cache = get(get(Native.cls(c"NSCache"), c"new"), c"autorelease")
+        put("cache", cache)
+        store(tall, "path", ns("/a.jpg"))
+        store(wide, "path", ns("/b.jpg"))
+        let _ = Native.two(cache, Native.sel(c"setObject:forKey:"), tall, ns("/a.jpg"))
+        let _ = Native.two(cache, Native.sel(c"setObject:forKey:"), wide, ns("/b.jpg"))
+        let outgoing = ref_for("scroll")
+        let incoming = ref_for("spare")
+        let motion = !reduce_motion()
+        assert swipe_step(outgoing, 1, 112.0, 0.0)
+        if motion {
+            assert get(incoming, c"isHidden") == 0
+            assert get(get(incoming, c"documentView"), c"image") == portrait
+            assert swipe_translation(outgoing, "fromValue") == 112.0
+            assert swipe_translation(incoming, "fromValue") == -848.0
+        }
+        assert !swipe_step(outgoing, 16, 0.0, 0.0)
+        if motion {
+            assert swipe_translation(outgoing, "toValue") == 0.0
+            assert swipe_translation(incoming, "toValue") == -960.0
+            let _ = get(ref_for("swipeTimer"), c"fire")
+            assert get(incoming, c"isHidden") != 0
+        }
+        assert ref_for("scroll") == outgoing && text_of(ref_for("path")) == "/b.jpg"
+        put("lastFrame", 0)
+        put("lastSelection", 0)
+        assert swipe_step(outgoing, 1, 112.0, 0.0)
+        assert swipe_step(outgoing, 8, 0.0, 0.0)
+        assert ref_for("scroll") == incoming && ref_for("displayed") == tall
+        assert ref_for("fadeTimer") == 0
+        assert send(get(incoming, c"layer"), c"animationForKey:", ns("photoFade")) == 0
+        if motion {
+            assert swipe_translation(outgoing, "fromValue") == 112.0
+            assert swipe_translation(incoming, "fromValue") == -848.0
+            assert swipe_translation(outgoing, "toValue") == 960.0
+            assert swipe_translation(incoming, "toValue") == 0.0
+            assert get(outgoing, c"isHidden") == 0
+            let _ = get(ref_for("swipeTimer"), c"fire")
+            assert get(outgoing, c"isHidden") != 0
+        }
+        put("lastFrame", 0)
+        put("lastSelection", 0)
+        advance(2, false)
+        assert ref_for("displayed") == wide
+        if motion && !disabled("NoFade") { assert ref_for("fadeTimer") != 0 }
+        assert send(get(outgoing, c"layer"), c"animationForKey:", ns("browseSwipe")) == 0
+        stop_fade()
         assert swipe_surface() == ref_for("scroll")
         zoom(6)
         assert swipe_surface() == 0
+        let zoomed = ref_for("scroll")
+        let clip = get(zoomed, c"contentView")
+        let origin = Native.bounds(clip, Native.sel(c"bounds"))
+        let wheel = Events.scroll(0, 0, 2, 0, 6, 0)
+        defer Native.release(wheel)
+        Events.field(wheel, 88, 1)
+        Events.field(wheel, 99, 1)
+        let begin = send(Native.cls(c"NSEvent"), c"eventWithCGEvent:", wheel)
+        assert zoom_gesture(begin, 1, 6.0, 0.0, 1.0)
+        assert zoom_gesture(begin, 4, 58.0, 2.0, 1.03)
+        assert !swipe_step(zoomed, 16, 0.0, 0.0)
+        stop_fade()
+        let restored = Native.bounds(clip, Native.sel(c"bounds"))
+        assert origin.x == restored.x && origin.y == restored.y
+        assert Native.number(zoomed, Native.sel(c"magnification")) == 1.0
+        assert zoom_gesture(begin, 1, 6.0, 0.0, 2.0)
+        assert !zoom_gesture(begin, 4, 3.0, 0.0, 2.04)
+        Events.field(wheel, 99, 4)
+        Events.field(wheel, 97, 0)
+        let ended = send(Native.cls(c"NSEvent"), c"eventWithCGEvent:", wheel)
+        set(zoomed, c"scrollWheel:", ended)
+        assert !swipe_step(zoomed, 4, 120.0, 0.0)
+        assert !swipe_step(zoomed, 8, 0.0, 0.0)
+        assert ref_for("displayed") == wide
+        // A short flick must return its entire stream to the scroll view.
+        Events.field(wheel, 99, 2)
+        Events.field(wheel, 97, 34)
+        let changed = send(Native.cls(c"NSEvent"), c"eventWithCGEvent:", wheel)
+        assert zoom_gesture(begin, 1, 6.0, 0.0, 2.5)
+        assert zoom_gesture(changed, 4, 34.0, 0.0, 2.52)
+        assert get(ref_for("probeEvents"), c"count") == 2
+        assert !zoom_gesture(ended, 8, 0.0, 0.0, 2.53)
+        set(zoomed, c"scrollWheel:", ended)
+        assert ref_for("probeEvents") == 0 && ref_for("swipeView") == 0
+        assert ref_for("displayed") == wide
+        assert zoom_gesture(begin, 1, 6.0, 0.0, 3.0)
+        assert zoom_gesture(begin, 4, 60.0, 1.0, 3.04)
+        assert swipe_step(zoomed, 8, 0.0, 0.0)
+        assert ref_for("displayed") == tall && ref_for("zoomMode") == 0
+        assert swipe_surface() == ref_for("scroll") && ref_for("fadeTimer") == 0
+        stop_fade()
+        advance(2, false)
+        stop_fade()
+        put("rapid", 0)
+        put("cache", 0)
+        zoom(6)
         set(target, c"viewerAction:", ref_for("zoomButton"))
         assert zoom_destination() == 1.5
         set(target, c"viewerAction:", ref_for("zoomButton"))
@@ -189,6 +299,23 @@ test "AppKit right arrow reaches the viewer and updates selection" {
         assert get(ref_for("image"), c"image") == portrait
         // A waiting player must never receive a destructive command. Once
         // revealed, the old player survives until the next dissolve finishes.
+        if !disabled("NoVideo") && !reduce_motion() {
+            set(files, c"addObject:", ns("/waiting.mov"))
+            let page = ref_for("scroll")
+            assert swipe_step(page, 1, -120.0, 0.0)
+            assert swipe_translation(ref_for("spare"), "fromValue") == 840.0
+            assert swipe_step(page, 8, 0.0, 0.0)
+            assert ref_for("readyTimer") != 0 && ref_for("fadeTimer") == 0
+            check_video()
+            assert swipe_translation(ref_for("scroll"), "fromValue") == 840.0
+            assert swipe_translation(page, "toValue") == -960.0
+            let _ = get(ref_for("swipeTimer"), c"fire")
+            assert get(page, c"isHidden") != 0
+            cancel_video()
+            let _ = get(files, c"removeLastObject")
+            put("path", ns("/b.jpg"))
+            display(tall)
+        }
         put("readyTimer", boxed(1))
         assert interrupt_edit(22)
         assert !interrupt_edit(2)
@@ -342,6 +469,12 @@ test "AppKit right arrow reaches the viewer and updates selection" {
         assert send(read_data(path), c"isEqualToData:", lookup(ref_for("displayed"), "bytes")) != 0
         assert should_quit(0, 0, 0) == 1
     }
+}
+
+priv fn swipe_translation(view: u64, key: str) -> f64 needs { Native } {
+    let animation = send(get(view, c"layer"), c"animationForKey:", ns("browseSwipe"))
+    assert animation != 0
+    Native.number(send(animation, c"valueForKey:", ns(key)), Native.sel(c"doubleValue"))
 }
 
 priv fn wait_for_save() needs { Native } {

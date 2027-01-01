@@ -74,6 +74,7 @@ priv fn prepare_video(path: u64) needs { Native, Video } {
 }
 
 priv fn check_video() needs { Native, Video } {
+    if ref_for("swipeTimer") != 0 { return }
     let view = ref_for("video")
     let player = get(view, c"player")
     let item = get(player, c"currentItem")
